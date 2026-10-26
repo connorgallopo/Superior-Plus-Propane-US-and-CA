@@ -2,40 +2,58 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import (
     SuperiorPlusPropaneApiClientAuthenticationError,
-    SuperiorPlusPropaneApiClientCommunicationError,
     SuperiorPlusPropaneApiClientError,
+    SuperiorPlusPropaneApiClientMaintenanceError,
 )
+from .cadence import HISTORY_SIZE, appearance_time, delay_until_next_poll
 from .const import (
+    ANOMALY_FLOOR_FRACTION,
+    CONF_ADAPTIVE_POLLING,
+    CONF_ADAPTIVE_THRESHOLDS,
+    CONF_MAX_THRESHOLD,
+    CONF_MIN_THRESHOLD,
+    CONF_UPDATE_INTERVAL,
     DATA_VALIDATION_TOLERANCE,
+    DOMAIN,
     LOGGER,
+    MAINTENANCE_RETRY_INTERVAL,
     MAX_CONSUMPTION_PERCENTAGE,
-    MAX_STALE_DATA_HOURS,
+    MAX_STALE_DATA,
     MIN_CONSUMPTION_PERCENTAGE,
-    PERCENT_MULTIPLIER,
-    SECONDS_PER_HOUR,
+    REFILL_MIN_FRACTION,
+    DataQuality,
 )
-
-STORAGE_VERSION = 1
-STORAGE_KEY = "superior_plus_propane_consumption"
+from .data import PropaneData, TankStatus
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-    from .data import SuperiorPlusPropaneConfigEntry
+    from .api import SuperiorPropaneApiBase
+    from .data import OrderHistory, SuperiorPlusPropaneConfigEntry, Tank
     from .region import RegionConfig
 
+STORAGE_VERSION = 1
+STORAGE_KEY = "superior_plus_propane_consumption"
+_HOUR = 3600.0
 
-class SuperiorPlusPropaneDataUpdateCoordinator(DataUpdateCoordinator):
-    """Class to manage fetching data from the API."""
+
+def storage_key(entry_id: str) -> str:
+    """Storage key holding one config entry's consumption state."""
+    return f"{STORAGE_KEY}_{entry_id}"
+
+
+class SuperiorPlusPropaneDataUpdateCoordinator(DataUpdateCoordinator[PropaneData]):
+    """Polls the portal and keeps the running consumption totals."""
 
     config_entry: SuperiorPlusPropaneConfigEntry
 
@@ -43,387 +61,315 @@ class SuperiorPlusPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         self,
         hass: HomeAssistant,
         config_entry: SuperiorPlusPropaneConfigEntry,
+        client: SuperiorPropaneApiBase,
         region_config: RegionConfig,
     ) -> None:
         """Initialize the coordinator."""
         self.region_config = region_config
-        self._normal_interval = timedelta(
-            seconds=config_entry.data.get(
-                "update_interval", region_config.default_update_interval
+        self._client = client
+        self._poll_interval = timedelta(
+            seconds=config_entry.options.get(
+                CONF_UPDATE_INTERVAL, region_config.default_update_interval
             )
         )
-        self._retry_interval = timedelta(seconds=region_config.retry_interval)
         super().__init__(
             hass,
             LOGGER,
+            config_entry=config_entry,
             name="Superior Plus Propane",
-            update_interval=self._normal_interval,
+            update_interval=self._poll_interval,
         )
-        self.config_entry = config_entry
-        self._previous_readings: dict[str, float] = {}
-        self._consumption_totals: dict[str, float] = {}
-        self._smoothed_state: dict[str, dict[str, float]] = {}
-        self._store = Store(
-            hass, STORAGE_VERSION, f"{STORAGE_KEY}_{config_entry.entry_id}"
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, storage_key(config_entry.entry_id)
         )
-        self._data_quality_flags: dict[str, str] = {}
-        self._use_dynamic_thresholds = config_entry.data.get(
-            "adaptive_thresholds", True
-        )
-        self._min_threshold_override = config_entry.data.get(
-            "min_consumption_threshold"
-        )
-        self._max_threshold_override = config_entry.data.get(
-            "max_consumption_threshold"
-        )
-        self.last_successful_update_time: datetime | None = None
+        # Per tank, in the region's energy unit unless noted
+        self._totals: dict[str, float] = {}
+        self._previous_volume: dict[str, float] = {}  # volume unit
+        # When the previous volume was first seen (epoch s): the usage behind
+        # the next drop happened after this.
+        self._volume_since: dict[str, float] = {}
+        # The latest consumption step and the time it took, used to spread
+        # each step over time. Keys: time (epoch s), start, step, rate_per_hour.
+        self._ramps: dict[str, dict[str, float]] = {}
+        self._appearances: dict[str, list[str]] = {}
+        self._last_reading: dict[str, str] = {}
+        self._last_poll: datetime | None = None
+        self._last_success: datetime | None = None
+        self._failing_since: datetime | None = None
 
-    async def async_load_consumption_data(self) -> None:
-        """Load consumption data from storage."""
-        stored_data = await self._store.async_load()
-        if stored_data:
-            self._consumption_totals = stored_data.get("consumption_totals", {})
-            self._previous_readings = stored_data.get("previous_readings", {})
-            self._smoothed_state = stored_data.get("smoothed_state", {})
-            LOGGER.debug("Loaded consumption data: %s", self._consumption_totals)
-
-    async def async_save_consumption_data(self) -> None:
-        """Save consumption data to storage."""
-        data = {
-            "version": STORAGE_VERSION,
-            "consumption_totals": self._consumption_totals,
-            "previous_readings": self._previous_readings,
-            "smoothed_state": self._smoothed_state,
-            "last_updated": datetime.now(UTC).isoformat(),
+    async def _async_setup(self) -> None:
+        stored = await self._store.async_load() or {}
+        self._totals = stored.get("consumption_totals", {})
+        self._previous_volume = stored.get("previous_readings", {})
+        self._volume_since = stored.get("previous_reading_times", {})
+        self._ramps = stored.get("consumption_ramps") or {
+            tank_id: _ramp_from_projection(old)
+            for tank_id, old in stored.get("smoothed_state", {}).items()
         }
-        await self._store.async_save(data)
-        LOGGER.debug("Saved consumption data: %s", self._consumption_totals)
+        self._appearances = stored.get("reading_appearances", {})
+        self._last_reading = stored.get("last_reading", {})
+        self._last_poll = dt_util.parse_datetime(stored.get("last_poll") or "")
 
-    def _record_smoothed_transition(
-        self, tank_id: str, consumption_energy: float
-    ) -> None:
-        """Capture the rate of the just-finished plateau for forward projection."""
-        now_ts = datetime.now(UTC).timestamp()
-        prev = self._smoothed_state.get(tank_id)
-        rate = 0.0
-        if prev:
-            elapsed_hours = max(0.0, (now_ts - prev["time"]) / SECONDS_PER_HOUR)
-            if elapsed_hours > 0:
-                rate = consumption_energy / elapsed_hours
-        self._smoothed_state[tank_id] = {
-            "time": now_ts,
-            "total_at_transition": self._consumption_totals.get(tank_id, 0.0),
-            "rate_per_hour": rate,
-            "projection_cap": consumption_energy,
-        }
-
-    def get_smoothed_consumption_total(self, tank_id: str) -> float:
-        """Smoothed cumulative consumption (linear projection between plateau steps)."""
-        raw_total = self._consumption_totals.get(tank_id, 0.0)
-        state = self._smoothed_state.get(tank_id)
-        if not state:
-            return raw_total
-        elapsed_hours = max(
-            0.0, (datetime.now(UTC).timestamp() - state["time"]) / SECONDS_PER_HOUR
-        )
-        projected = min(
-            state["rate_per_hour"] * elapsed_hours,
-            state["projection_cap"],
-        )
-        return state["total_at_transition"] + projected
-
-    def _is_data_fresh(self) -> bool:
-        """Check if existing data is fresh enough to serve as stale fallback."""
-        if not self.last_successful_update_time:
-            return False
-        age = datetime.now(UTC) - self.last_successful_update_time
-        return age < timedelta(hours=MAX_STALE_DATA_HOURS)
-
-    def _calculate_dynamic_thresholds(
-        self, tank_size: float, update_interval_hours: float
-    ) -> tuple[float, float]:
-        """Calculate dynamic consumption thresholds."""
-        rc = self.region_config
-
-        if (
-            self._min_threshold_override is not None
-            and self._max_threshold_override is not None
-        ):
-            return self._min_threshold_override, self._max_threshold_override
-
-        if (
-            self._min_threshold_override is not None
-            or self._max_threshold_override is not None
-        ):
-            if self._use_dynamic_thresholds:
-                min_dynamic = (
-                    tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours
-                )
-                max_dynamic = (
-                    tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours
-                )
-                min_dynamic = max(rc.absolute_min_consumption, min_dynamic)
-                max_dynamic = min(rc.absolute_max_consumption, max_dynamic)
-                min_threshold = (
-                    self._min_threshold_override
-                    if self._min_threshold_override is not None
-                    else min_dynamic
-                )
-                max_threshold = (
-                    self._max_threshold_override
-                    if self._max_threshold_override is not None
-                    else max_dynamic
-                )
-                return min_threshold, max_threshold
-            return (
-                (
-                    self._min_threshold_override
-                    if self._min_threshold_override is not None
-                    else rc.default_min_threshold
-                ),
-                (
-                    self._max_threshold_override
-                    if self._max_threshold_override is not None
-                    else rc.default_max_threshold
-                ),
-            )
-
-        if not self._use_dynamic_thresholds:
-            return rc.default_min_threshold, rc.default_max_threshold
-
-        min_consumption = tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours
-        max_consumption = tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours
-
-        min_consumption = max(rc.absolute_min_consumption, min_consumption)
-        max_consumption = min(rc.absolute_max_consumption, max_consumption)
-
-        return min_consumption, max_consumption
-
-    def _validate_tank_data(self, tank: dict[str, Any]) -> bool:  # noqa: PLR0911
-        """Validate tank data consistency and set quality flags."""
-        tank_id = tank.get("tank_id", "unknown")
-        rc = self.region_config
-
+    async def _async_update_data(self) -> PropaneData:
+        # Paths that raise without choosing an interval must not keep a long
+        # adaptive sleep.
+        self.update_interval = self._poll_interval
         try:
-            tank_size = float(tank.get("tank_size", 0))
-            if not (rc.tank_size_min <= tank_size <= rc.tank_size_max):
-                LOGGER.warning(
-                    "Tank %s has unrealistic size: %s",
-                    tank_id,
-                    tank_size,
-                )
-                self._data_quality_flags[tank_id] = "Invalid Tank Size"
-                return False
-        except (ValueError, TypeError):
-            self._data_quality_flags[tank_id] = "Invalid Tank Size"
-            return False
-
-        try:
-            level = float(tank.get("level", -1))
-            max_level_percent = 100
-            if not (0 <= level <= max_level_percent):
-                LOGGER.warning(
-                    "Tank %s has invalid level: %s%%",
-                    tank_id,
-                    level,
-                )
-                self._data_quality_flags[tank_id] = "Invalid Level"
-                return False
-        except (ValueError, TypeError):
-            self._data_quality_flags[tank_id] = "Invalid Level"
-            return False
-
-        try:
-            current_volume = float(tank.get("current_volume", 0))
-            expected_volume = (
-                (level * tank_size) / PERCENT_MULTIPLIER if tank_size > 0 else 0
-            )
-
-            if tank_size > 0 and expected_volume > 0:
-                variance = abs(current_volume - expected_volume) / expected_volume
-                if variance > DATA_VALIDATION_TOLERANCE:
-                    variance_pct = variance * PERCENT_MULTIPLIER
-                    LOGGER.warning(
-                        "Tank %s data inconsistency: Level %s%% suggests %.1f, "
-                        "but reported value is %.1f (tank: %.0f, var: %.1f%%)",
-                        tank_id,
-                        level,
-                        expected_volume,
-                        current_volume,
-                        tank_size,
-                        variance_pct,
-                    )
-                    self._data_quality_flags[tank_id] = "Inconsistent Values"
-                    return False
-                self._data_quality_flags[tank_id] = "Good"
-        except (ValueError, TypeError, ZeroDivisionError, ArithmeticError):
-            self._data_quality_flags[tank_id] = "Calculation Error"
-            return False
-
-        if tank_id not in self._data_quality_flags:
-            self._data_quality_flags[tank_id] = "Good"
-
-        return True
-
-    def _process_tank_consumption(  # noqa: PLR0912, PLR0915
-        self, tank: dict[str, Any]
-    ) -> None:
-        """Process consumption tracking for a single tank."""
-        tank_id = tank.get("tank_id")
-        if not tank_id:
-            LOGGER.warning("Tank data missing tank_id, skipping consumption processing")
-            return
-
-        tank["refill_detected"] = False
-        tank["consumption_anomaly"] = False
-
-        if not self._validate_tank_data(tank):
-            LOGGER.debug("Tank %s data validation failed", tank_id)
-            tank["consumption_total"] = self._consumption_totals.get(tank_id, 0.0)
-            tank["consumption_rate"] = 0.0
-            tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")
-            return
-
-        try:
-            current_volume = float(tank.get("current_volume", "0"))
-            tank_size = float(tank.get("tank_size", 500))
-        except (ValueError, TypeError):
-            tank["consumption_total"] = self._consumption_totals.get(tank_id, 0.0)
-            tank["consumption_rate"] = 0.0
-            tank["data_quality"] = "Unknown"
-            return
-
-        rc = self.region_config
-        interval = self.update_interval or self._normal_interval
-        update_interval_hours = max(0.001, interval.total_seconds() / SECONDS_PER_HOUR)
-        min_threshold, max_threshold = self._calculate_dynamic_thresholds(
-            tank_size, update_interval_hours
-        )
-
-        if tank_id in self._previous_readings:
-            previous_volume = self._previous_readings[tank_id]
-            consumption_volume = previous_volume - current_volume
-
-            if consumption_volume < 0:
-                LOGGER.info(
-                    "Tank %s was refilled: %.2f -> %.2f",
-                    tank_id,
-                    previous_volume,
-                    current_volume,
-                )
-                tank["refill_detected"] = True
-            elif consumption_volume > 0:
-                consumption_energy = consumption_volume * rc.volume_to_energy_factor
-
-                if tank_id not in self._consumption_totals:
-                    self._consumption_totals[tank_id] = 0.0
-
-                if consumption_volume < min_threshold:
-                    LOGGER.info(
-                        "Tank %s low consumption: %.3f [below threshold: %.3f]",
-                        tank_id,
-                        consumption_volume,
-                        min_threshold,
-                    )
-                    self._consumption_totals[tank_id] += consumption_energy
-                elif consumption_volume > max_threshold:
-                    LOGGER.warning(
-                        "Tank %s high consumption: %.2f [above threshold: %.2f]",
-                        tank_id,
-                        consumption_volume,
-                        max_threshold,
-                    )
-                    self._consumption_totals[tank_id] += consumption_energy
-                    tank["consumption_anomaly"] = True
-                else:
-                    self._consumption_totals[tank_id] += consumption_energy
-                    LOGGER.debug(
-                        "Tank %s consumed %.2f. Total energy: %.3f",
-                        tank_id,
-                        consumption_volume,
-                        self._consumption_totals[tank_id],
-                    )
-
-                self._record_smoothed_transition(tank_id, consumption_energy)
-
-        actual_previous = self._previous_readings.get(tank_id)
-        self._previous_readings[tank_id] = current_volume
-
-        tank["consumption_total"] = self._consumption_totals.get(tank_id, 0.0)
-
-        if actual_previous is not None and update_interval_hours > 0:
-            consumption_volume = actual_previous - current_volume
-            if consumption_volume > 0:
-                consumption_energy = consumption_volume * rc.volume_to_energy_factor
-                tank["consumption_rate"] = round(
-                    consumption_energy / update_interval_hours, 4
-                )
-            else:
-                tank["consumption_rate"] = 0.0
-        else:
-            tank["consumption_rate"] = 0.0
-
-        tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")
-
-        last_delivery = tank.get("last_delivery", "unknown")
-        if last_delivery != "unknown":
-            try:
-                delivery_date = datetime.strptime(last_delivery, "%Y-%m-%d").replace(
-                    tzinfo=UTC
-                )
-                days_since = (datetime.now(UTC) - delivery_date).days
-                tank["days_since_delivery"] = days_since
-            except (ValueError, TypeError):
-                tank["days_since_delivery"] = "unknown"
-        else:
-            tank["days_since_delivery"] = "unknown"
-
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Update data via library."""
-        try:
-            client = self.config_entry.runtime_data.client
-            tanks_data = await client.async_get_tanks_data()
-            orders_data = await client.async_get_orders_data()
-
-            for tank in tanks_data:
-                try:
-                    self._process_tank_consumption(tank)
-
-                    tank_id = tank.get("tank_id")
-                    if tank_id and self._data_quality_flags.get(tank_id) != "Good":
-                        LOGGER.info(
-                            "Tank %s data quality: %s",
-                            tank_id,
-                            self._data_quality_flags.get(tank_id, "Unknown"),
-                        )
-                except Exception:  # noqa: BLE001
-                    LOGGER.exception("Error processing tank data — continuing")
-
-            try:
-                await self.async_save_consumption_data()
-            except Exception:  # noqa: BLE001
-                LOGGER.warning("Failed to save consumption data", exc_info=True)
-
+            tanks = await self._client.async_get_tanks()
         except SuperiorPlusPropaneApiClientAuthenticationError as exc:
-            msg = f"Authentication failed: {exc}"
-            raise ConfigEntryAuthFailed(msg) from exc
-
-        except SuperiorPlusPropaneApiClientCommunicationError as exc:
-            if "maintenance" in str(exc).lower():
-                self.update_interval = timedelta(hours=1)
-            else:
-                self.update_interval = self._retry_interval
-            if self.data and self._is_data_fresh():
-                LOGGER.debug("Returning stale data due to communication error")
-                return self.data
-            msg = f"Communication error: {exc}"
-            raise UpdateFailed(msg) from exc
-
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from exc
         except SuperiorPlusPropaneApiClientError as exc:
-            self.update_interval = self._retry_interval
-            msg = f"API error: {exc}"
-            raise UpdateFailed(msg) from exc
-        else:
-            self.update_interval = self._normal_interval
-            self.last_successful_update_time = datetime.now(UTC)
-            return {"tanks": tanks_data, "orders": orders_data}
+            return self._after_failed_poll(exc)
+        if not tanks:
+            raise UpdateFailed(translation_domain=DOMAIN, translation_key="no_tanks")
+
+        now = dt_util.utcnow()
+        by_id = {tank.tank_id: tank for tank in tanks}
+        orders = await self._order_history()
+        status = {tank_id: self._track(tank, now) for tank_id, tank in by_id.items()}
+        self._note_new_readings(by_id, now)
+        self.update_interval = self._next_interval(by_id, now)
+        self._last_success = now
+        self._failing_since = None
+        await self._store.async_save(self._stored_state())
+        return PropaneData(tanks=by_id, status=status, orders=orders)
+
+    def _after_failed_poll(self, exc: SuperiorPlusPropaneApiClientError) -> PropaneData:
+        maintenance = isinstance(exc, SuperiorPlusPropaneApiClientMaintenanceError)
+        now = dt_util.utcnow()
+        self._failing_since = self._failing_since or now
+        # Measured from the first failure: with adaptive polling the last
+        # success is often many hours old, and that data is still current.
+        recent = now - self._failing_since < MAX_STALE_DATA
+        if maintenance:
+            self.update_interval = MAINTENANCE_RETRY_INTERVAL
+        elif recent:
+            self.update_interval = timedelta(seconds=self.region_config.retry_interval)
+        if recent and self.data is not None:
+            LOGGER.info(
+                "Poll failed, keeping data from %s: %s", self._last_success, exc
+            )
+            return self.data
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="maintenance" if maintenance else "cannot_connect",
+            translation_placeholders={"error": str(exc)},
+        ) from exc
+
+    async def _order_history(self) -> OrderHistory | None:
+        try:
+            return await self._client.async_get_order_history()
+        except SuperiorPlusPropaneApiClientAuthenticationError as exc:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from exc
+        except SuperiorPlusPropaneApiClientError as exc:
+            LOGGER.warning("Order history unavailable, keeping the last one: %s", exc)
+            return self.data.orders if self.data else None
+
+    def _assess(self, tank: Tank) -> DataQuality:
+        rc = self.region_config
+        if tank.capacity is None or not (
+            rc.tank_size_min <= tank.capacity <= rc.tank_size_max
+        ):
+            return DataQuality.INVALID_TANK_SIZE
+        if tank.level is None or not 0 <= tank.level <= 100:  # noqa: PLR2004
+            return DataQuality.INVALID_LEVEL
+        if tank.volume is None or abs(
+            tank.volume - tank.level / 100 * tank.capacity
+        ) > (tank.capacity * DATA_VALIDATION_TOLERANCE):
+            return DataQuality.INCONSISTENT_VALUES
+        return DataQuality.GOOD
+
+    def _track(self, tank: Tank, now: datetime) -> TankStatus:
+        """Fold one reading into the running total."""
+        status = TankStatus(self._assess(tank))
+        volume, capacity = tank.volume, tank.capacity
+        if status.quality is not DataQuality.GOOD or volume is None or capacity is None:
+            LOGGER.debug("Tank %s skipped: %s", tank.tank_id, status.quality)
+            return status
+
+        tank_id = tank.tank_id
+        previous = self._previous_volume.get(tank_id)
+        if previous == volume:
+            return status
+        if previous is not None and volume > previous:
+            if volume - previous < capacity * REFILL_MIN_FRACTION:
+                return status
+            LOGGER.info("Tank %s refilled: %s -> %s", tank_id, previous, volume)
+            status.refill_detected = True
+        since = self._volume_since.get(tank_id) or self._ramps.get(tank_id, {}).get(
+            "time"
+        )
+        self._previous_volume[tank_id] = volume
+        self._volume_since[tank_id] = now.timestamp()
+        if previous is None or volume > previous:
+            return status
+
+        used = previous - volume
+        hours = (now.timestamp() - since) / _HOUR if since else None
+        self._add_step(
+            tank_id, used * self.region_config.volume_to_energy_factor, hours, now
+        )
+        low, high = self._thresholds(capacity, hours)
+        if used > high:
+            status.consumption_anomaly = True
+            LOGGER.warning(
+                "Tank %s used %.2f %s in %s h, above the expected %.2f",
+                tank.tank_id,
+                used,
+                self.region_config.volume_unit,
+                f"{hours:.1f}" if hours else "?",
+                high,
+            )
+        elif used < low:
+            LOGGER.debug("Tank %s used %.3f, below %.3f", tank.tank_id, used, low)
+        return status
+
+    def _add_step(
+        self, tank_id: str, energy: float, hours: float | None, now: datetime
+    ) -> None:
+        """Add a consumption step that accumulated over the given hours."""
+        start = self._totals.get(tank_id, 0.0)
+        self._totals[tank_id] = start + energy
+        self._ramps[tank_id] = {
+            "time": now.timestamp(),
+            "start": start,
+            "step": energy,
+            "rate_per_hour": energy / hours if hours else 0.0,
+        }
+
+    def _thresholds(self, capacity: float, hours: float | None) -> tuple[float, float]:
+        """Return the expected (low, high) volume used by one step."""
+        options = self.config_entry.options
+        rc = self.region_config
+        if not options.get(CONF_ADAPTIVE_THRESHOLDS, True):
+            return (
+                options.get(CONF_MIN_THRESHOLD, rc.default_min_threshold),
+                options.get(CONF_MAX_THRESHOLD, rc.default_max_threshold),
+            )
+        hours = hours or self._poll_interval.total_seconds() / _HOUR
+        return (
+            max(
+                rc.absolute_min_consumption,
+                capacity * MIN_CONSUMPTION_PERCENTAGE * hours,
+            ),
+            max(
+                capacity * ANOMALY_FLOOR_FRACTION,
+                capacity * MAX_CONSUMPTION_PERCENTAGE * hours,
+            ),
+        )
+
+    def _note_new_readings(self, tanks: dict[str, Tank], now: datetime) -> None:
+        for tank_id, tank in tanks.items():
+            if tank.reading is None:
+                continue
+            reading = tank.reading.isoformat()
+            last = self._last_reading.get(tank_id)
+            if last is not None and last != reading:
+                history = self._appearances.setdefault(tank_id, [])
+                history.append(appearance_time(self._last_poll, now).isoformat())
+                del history[:-HISTORY_SIZE]
+            self._last_reading[tank_id] = reading
+        self._last_poll = now
+
+    def _next_interval(self, tanks: dict[str, Tank], now: datetime) -> timedelta:
+        if not self.config_entry.options.get(CONF_ADAPTIVE_POLLING, True):
+            return self._poll_interval
+        delays = []
+        for tank_id in tanks:
+            seen = [
+                parsed
+                for text in self._appearances.get(tank_id, [])
+                if (parsed := dt_util.parse_datetime(text)) is not None
+            ]
+            delay = delay_until_next_poll(seen, now, self._poll_interval)
+            if delay is not None:
+                delays.append(delay)
+        return min(delays, default=self._poll_interval)
+
+    def _stored_state(self) -> dict[str, Any]:
+        return {
+            "consumption_totals": self._totals,
+            "previous_readings": self._previous_volume,
+            "previous_reading_times": self._volume_since,
+            "consumption_ramps": self._ramps,
+            "reading_appearances": self._appearances,
+            "last_reading": self._last_reading,
+            "last_poll": self._last_poll.isoformat() if self._last_poll else None,
+        }
+
+    def consumption_total(self, tank_id: str) -> float:
+        """Return the running total in the region's energy unit."""
+        return self._totals.get(tank_id, 0.0)
+
+    def smoothed_total(self, tank_id: str, now: datetime) -> float:
+        """
+        Return the running total with each step spread over its duration.
+
+        The ramp trails the real total: it starts at the total before the
+        latest step and reaches the current total after as long as that step
+        took to accumulate. It never passes the current total, so it only
+        rises.
+        """
+        total = self._totals.get(tank_id, 0.0)
+        ramp = self._ramps.get(tank_id)
+        if not ramp or not ramp["rate_per_hour"]:
+            return total
+        hours = max(0.0, (now.timestamp() - ramp["time"]) / _HOUR)
+        return ramp["start"] + min(ramp["rate_per_hour"] * hours, ramp["step"])
+
+    def consumption_rate(self, tank_id: str, now: datetime) -> float | None:
+        """
+        Energy per hour over the latest step.
+
+        Once the next step is later than the last one took, the rate falls,
+        so a tank that stops being used does not keep its old rate.
+        """
+        ramp = self._ramps.get(tank_id)
+        if not ramp:
+            return None
+        hours = (now.timestamp() - ramp["time"]) / _HOUR
+        if hours <= 0:
+            return ramp["rate_per_hour"]
+        return min(ramp["rate_per_hour"], ramp["step"] / hours)
+
+    def tracked_tank_ids(self) -> set[str]:
+        """Every tank with stored state, including ones no longer listed."""
+        return {
+            *self._totals,
+            *self._previous_volume,
+            *self._volume_since,
+            *self._ramps,
+            *self._appearances,
+            *self._last_reading,
+        }
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Return internal state for the diagnostics download."""
+        return {
+            "poll_interval": str(self._poll_interval),
+            "next_poll_in": str(self.update_interval),
+            "last_success": self._last_success.isoformat()
+            if self._last_success
+            else None,
+            **self._stored_state(),
+        }
+
+
+def _ramp_from_projection(old: dict[str, float]) -> dict[str, float]:
+    """
+    Convert a ramp stored by 1.5.
+
+    1.5 projected each step ahead of the total, which could make the smoothed
+    total drop at the next reading. Rebasing it to trail the total costs one
+    step once, instead of a drop at every reading.
+    """
+    return {
+        "time": old["time"],
+        "start": old["total_at_transition"] - old["projection_cap"],
+        "step": old["projection_cap"],
+        "rate_per_hour": old["rate_per_hour"],
+    }

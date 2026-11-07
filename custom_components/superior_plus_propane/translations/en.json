@@ -1,75 +1,170 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "title": "Superior Plus Propane",
-                "description": "Select your region to get started.",
-                "data": {
-                    "region": "Region"
-                }
-            },
-            "credentials": {
-                "title": "Account Credentials",
-                "description": "Enter your mySuperior portal credentials.",
-                "data": {
-                    "username": "Email Address",
-                    "password": "Password",
-                    "update_interval": "Update Interval (seconds)",
-                    "include_unmonitored_tanks": "Include Unmonitored Tanks",
-                    "adaptive_thresholds": "Use Dynamic Consumption Thresholds",
-                    "min_consumption_threshold": "Minimum Consumption (per reading)",
-                    "max_consumption_threshold": "Maximum Consumption (per reading)"
-                },
-                "data_description": {
-                    "include_unmonitored_tanks": "Show tanks that are not on a delivery plan.",
-                    "adaptive_thresholds": "Automatically adjust consumption thresholds based on tank size. Recommended for most users.",
-                    "min_consumption_threshold": "Only used when dynamic thresholds are disabled.",
-                    "max_consumption_threshold": "Only used when dynamic thresholds are disabled."
-                }
-            },
-            "reauth_confirm": {
-                "title": "Re-authenticate",
-                "description": "Please re-enter your mySuperior portal credentials.",
-                "data": {
-                    "username": "Email Address",
-                    "password": "Password"
-                }
-            }
-        },
-        "error": {
-            "auth": "Invalid credentials. Please check your email and password.",
-            "connection": "Unable to connect to Superior Plus Propane servers.",
-            "unknown": "Unknown error occurred.",
-            "invalid_thresholds": "Minimum threshold must be less than maximum threshold."
-        },
-        "abort": {
-            "already_configured": "This account is already configured.",
-            "reauth_successful": "Re-authentication successful."
+  "config": {
+    "step": {
+      "user": {
+        "title": "Superior Plus Propane (US & Canada)",
+        "menu_options": {
+          "import_account": "Import an account from the Superior Propane (superior_propane) integration",
+          "region": "Set up a new account"
         }
+      },
+      "import_account": {
+        "title": "Import an account",
+        "description": "Moves a Canadian account from the superior_propane integration to this one. Settings, consumption totals and entity IDs carry over, so history and the Energy Dashboard keep working. The old integration's entry is removed afterwards; uninstall it from HACS when you are done.",
+        "data": {
+          "import_from": "Account"
+        }
+      },
+      "region": {
+        "title": "Superior Plus Propane (US & Canada)",
+        "description": "Choose the mySuperior portal your account uses.",
+        "data": {
+          "region": "Region"
+        },
+        "data_description": {
+          "region": "United States accounts sign in at mysuperioraccountlogin.com, Canadian accounts at mysuperior.superiorpropane.com."
+        }
+      },
+      "credentials": {
+        "title": "Sign in",
+        "description": "Enter the email and password you use for the mySuperior portal.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "The email you sign in to the mySuperior portal with.",
+          "password": "Your mySuperior portal password. It is stored in Home Assistant and sent only to the portal."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The mySuperior portal no longer accepts the saved password. Enter the current one.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "The email you sign in to the mySuperior portal with.",
+          "password": "Your mySuperior portal password. It is stored in Home Assistant and sent only to the portal."
+        }
+      }
     },
-    "options": {
-        "error": {
-            "invalid_thresholds": "Minimum threshold must be less than maximum threshold."
-        },
-        "step": {
-            "init": {
-                "title": "Configure Superior Plus Propane",
-                "description": "Adjust settings for your integration.",
-                "data": {
-                    "update_interval": "Update Interval (seconds)",
-                    "include_unmonitored_tanks": "Include Unmonitored Tanks",
-                    "adaptive_thresholds": "Use Dynamic Consumption Thresholds",
-                    "min_consumption_threshold": "Minimum Consumption (per reading)",
-                    "max_consumption_threshold": "Maximum Consumption (per reading)"
-                },
-                "data_description": {
-                    "update_interval": "How often to check for new tank readings (minimum 5 minutes).",
-                    "include_unmonitored_tanks": "Show tanks that are not on a delivery plan.",
-                    "adaptive_thresholds": "Automatically adjust consumption thresholds based on tank size.",
-                    "min_consumption_threshold": "Only used when dynamic thresholds are disabled.",
-                    "max_consumption_threshold": "Only used when dynamic thresholds are disabled."
-                }
-            }
-        }
+    "error": {
+      "invalid_auth": "The portal rejected the email or password.",
+      "cannot_connect": "Could not reach the mySuperior portal. Try again in a few minutes.",
+      "no_tanks": "Signed in, but the account has no tanks.",
+      "unknown": "Unexpected error. The Home Assistant log has the details."
+    },
+    "abort": {
+      "already_configured": "This account is already set up.",
+      "reauth_successful": "Signed in again.",
+      "wrong_account": "That email belongs to a different account than the one being re-authenticated."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Superior Plus Propane options",
+        "data": {
+          "update_interval": "Polling interval",
+          "adaptive_polling": "Adaptive polling",
+          "include_unmonitored_tanks": "Include tanks without a delivery plan",
+          "adaptive_thresholds": "Scale consumption limits to the tank",
+          "min_consumption_threshold": "Minimum consumption per reading",
+          "max_consumption_threshold": "Maximum consumption per reading"
+        },
+        "data_description": {
+          "update_interval": "How often to check the portal. With adaptive polling, this is the interval used while a new reading is due.",
+          "adaptive_polling": "Learn when new readings usually appear and skip checks in between. Uses the polling interval until a few readings have been seen.",
+          "include_unmonitored_tanks": "Add tanks that are on the account but not on a delivery plan.",
+          "adaptive_thresholds": "Derive the expected range of each drop from the tank size and the time since the previous one. When off, the two fixed limits below are used.",
+          "min_consumption_threshold": "Used only when the option above is off. Smaller drops are still counted.",
+          "max_consumption_threshold": "Used only when the option above is off. Larger drops are counted and flagged on the Data quality sensor."
+        }
+      }
+    },
+    "error": {
+      "invalid_thresholds": "The minimum must be lower than the maximum."
+    }
+  },
+  "selector": {
+    "region": {
+      "options": {
+        "us": "United States",
+        "ca": "Canada"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "level": {
+        "name": "Level"
+      },
+      "current_volume": {
+        "name": "Current volume"
+      },
+      "capacity": {
+        "name": "Capacity"
+      },
+      "reading_date": {
+        "name": "Reading date"
+      },
+      "last_delivery": {
+        "name": "Last delivery"
+      },
+      "days_since_delivery": {
+        "name": "Days since delivery"
+      },
+      "total_consumption": {
+        "name": "Total consumption"
+      },
+      "smoothed_consumption": {
+        "name": "Smoothed consumption"
+      },
+      "consumption_rate": {
+        "name": "Consumption rate"
+      },
+      "price": {
+        "name": "Price per unit"
+      },
+      "average_price": {
+        "name": "Average price per litre"
+      },
+      "average_price_energy": {
+        "name": "Average price per m³"
+      },
+      "data_quality": {
+        "name": "Data quality",
+        "state": {
+          "good": "Good",
+          "invalid_tank_size": "Invalid tank size",
+          "invalid_level": "Invalid level",
+          "inconsistent_values": "Level and volume disagree"
+        },
+        "state_attributes": {
+          "refill_detected": {
+            "name": "Refill detected"
+          },
+          "consumption_anomaly": {
+            "name": "Consumption anomaly"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "The mySuperior portal rejected the saved email or password."
+    },
+    "no_tanks": {
+      "message": "The mySuperior portal listed no tanks for this account."
+    },
+    "cannot_connect": {
+      "message": "Could not read the mySuperior portal: {error}"
+    },
+    "maintenance": {
+      "message": "The mySuperior portal is down for scheduled maintenance."
+    }
+  }
 }

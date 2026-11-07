@@ -2,553 +2,313 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import (
-    PERCENTAGE,
-    UnitOfTime,
-)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_INCLUDE_UNMONITORED, DOMAIN, LOGGER
+from .const import CONF_INCLUDE_UNMONITORED, DataQuality
 from .entity import SuperiorPlusPropaneEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.entity_platform import AddEntitiesCallback
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+    from homeassistant.helpers.typing import StateType
 
     from .coordinator import SuperiorPlusPropaneDataUpdateCoordinator
-    from .data import SuperiorPlusPropaneConfigEntry
+    from .data import SuperiorPlusPropaneConfigEntry, Tank
     from .region import RegionConfig
 
+# Sensors only read coordinator data, so state writes need no limit.
+PARALLEL_UPDATES = 0
 
-def _build_unique_id(tank_data: dict[str, Any], suffix: str) -> str:
-    """Build a unique ID for a sensor, including customer_number for CA."""
-    customer_number = tank_data.get("customer_number", "unknown")
-    tank_id = tank_data["tank_id"]
-    if customer_number != "unknown":
-        return f"{DOMAIN}_{customer_number}_{tank_id}_{suffix}"
-    return f"{DOMAIN}_{tank_id}_{suffix}"
+# How often sensors whose value depends on the clock are rewritten between polls
+CLOCK_REFRESH = timedelta(minutes=15)
+
+type SensorValue = StateType | date | datetime
 
 
-def _build_sensor_name(
-    region_config: RegionConfig, tank_data: dict[str, Any], label: str
-) -> str:
-    """Build a sensor name, using full address for US or short label for CA."""
-    if region_config.has_entity_name:
-        return label
-    return f"{tank_data['address']} {label}"
+@dataclass(frozen=True, kw_only=True)
+class PropaneSensorDescription(SensorEntityDescription):
+    """Describes a per-tank sensor."""
+
+    value_fn: Callable[[SuperiorPlusPropaneDataUpdateCoordinator, Tank], SensorValue]
+    follows_clock: bool = False
+
+
+def _scaled(value: float | None, factor: float) -> float | None:
+    return None if value is None else value * factor
+
+
+def _days_since(day: date | None) -> int | None:
+    return None if day is None else (dt_util.now().date() - day).days
+
+
+def _tank_sensors(rc: RegionConfig) -> list[PropaneSensorDescription]:
+    sensors = [
+        PropaneSensorDescription(
+            key="level",
+            translation_key="level",
+            native_unit_of_measurement=PERCENTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            value_fn=lambda _, tank: tank.level,
+        ),
+        PropaneSensorDescription(
+            key="volume",
+            translation_key="current_volume",
+            native_unit_of_measurement=rc.volume_unit,
+            device_class=SensorDeviceClass.VOLUME_STORAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            value_fn=lambda _, tank: tank.volume,
+        ),
+        PropaneSensorDescription(
+            key="capacity",
+            translation_key="capacity",
+            native_unit_of_measurement=rc.volume_unit,
+            device_class=SensorDeviceClass.VOLUME_STORAGE,
+            value_fn=lambda _, tank: tank.capacity,
+        ),
+        PropaneSensorDescription(
+            key="reading_date",
+            translation_key="reading_date",
+            device_class=(
+                SensorDeviceClass.TIMESTAMP
+                if rc.reading_has_time
+                else SensorDeviceClass.DATE
+            ),
+            value_fn=lambda _, tank: tank.reading,
+        ),
+        PropaneSensorDescription(
+            key="last_delivery",
+            translation_key="last_delivery",
+            device_class=SensorDeviceClass.DATE,
+            value_fn=lambda _, tank: tank.last_delivery,
+        ),
+        PropaneSensorDescription(
+            key="days_since_delivery",
+            translation_key="days_since_delivery",
+            native_unit_of_measurement=UnitOfTime.DAYS,
+            state_class=SensorStateClass.MEASUREMENT,
+            follows_clock=True,
+            value_fn=lambda _, tank: _days_since(tank.last_delivery),
+        ),
+        PropaneSensorDescription(
+            key="consumption_total",
+            translation_key="total_consumption",
+            native_unit_of_measurement=rc.energy_unit,
+            device_class=SensorDeviceClass.GAS,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_display_precision=2,
+            value_fn=lambda coordinator, tank: coordinator.consumption_total(
+                tank.tank_id
+            ),
+        ),
+        PropaneSensorDescription(
+            key="consumption_smoothed",
+            translation_key="smoothed_consumption",
+            native_unit_of_measurement=rc.energy_unit,
+            device_class=SensorDeviceClass.GAS,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_display_precision=2,
+            follows_clock=True,
+            value_fn=lambda coordinator, tank: coordinator.smoothed_total(
+                tank.tank_id, dt_util.utcnow()
+            ),
+        ),
+        PropaneSensorDescription(
+            key="consumption_rate",
+            translation_key="consumption_rate",
+            native_unit_of_measurement=rc.rate_display_unit,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=3,
+            follows_clock=True,
+            value_fn=lambda coordinator, tank: _scaled(
+                coordinator.consumption_rate(tank.tank_id, dt_util.utcnow()),
+                rc.rate_display_factor,
+            ),
+        ),
+        PropaneSensorDescription(
+            key="data_quality",
+            translation_key="data_quality",
+            device_class=SensorDeviceClass.ENUM,
+            options=[quality.value for quality in DataQuality],
+            entity_category=EntityCategory.DIAGNOSTIC,
+            value_fn=lambda coordinator, tank: (
+                coordinator.data.status[tank.tank_id].quality
+            ),
+        ),
+    ]
+    if rc.price_source == "tank":
+        sensors.append(
+            PropaneSensorDescription(
+                key="price",
+                translation_key="price",
+                native_unit_of_measurement=rc.price_unit,
+                suggested_display_precision=4,
+                value_fn=lambda _, tank: _scaled(
+                    tank.price_per_unit, rc.price_display_factor
+                ),
+            )
+        )
+    return sensors
 
 
 async def async_setup_entry(
     hass: HomeAssistant,  # noqa: ARG001
     entry: SuperiorPlusPropaneConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the sensor platform."""
+    """Set up sensors, and add them for tanks that appear on the account later."""
     coordinator = entry.runtime_data.coordinator
     region_config = coordinator.region_config
+    descriptions = _tank_sensors(region_config)
+    include_unmonitored = entry.options.get(CONF_INCLUDE_UNMONITORED, False)
+    added: set[str] = set()
 
-    if not coordinator.data:
-        LOGGER.warning("No tank data available during sensor setup")
-        return
+    @callback
+    def add_new_tanks() -> None:
+        new_tanks = [
+            tank
+            for tank_id, tank in coordinator.data.tanks.items()
+            if tank_id not in added and (include_unmonitored or tank.on_delivery_plan)
+        ]
+        if not new_tanks:
+            return
+        entities: list[SensorEntity] = []
+        if not added and region_config.price_source == "orders":
+            first_tank = next(iter(coordinator.data.tanks.values()))
+            entities.extend(
+                AveragePriceSensor(coordinator, first_tank, desc)
+                for desc in _account_prices(region_config)
+            )
+        for tank in new_tanks:
+            added.add(tank.tank_id)
+            entities.extend(
+                (DataQualitySensor if desc.key == "data_quality" else TankSensor)(
+                    coordinator, tank, desc
+                )
+                for desc in descriptions
+            )
+        async_add_entities(entities)
 
-    tanks = coordinator.data.get("tanks", [])
-    include_unmonitored = entry.data.get(CONF_INCLUDE_UNMONITORED, False)
+    add_new_tanks()
+    entry.async_on_unload(coordinator.async_add_listener(add_new_tanks))
 
-    entities: list[SensorEntity] = []
 
-    for tank_data in tanks:
-        if not isinstance(tank_data, dict):
-            continue
+class TankSensor(SuperiorPlusPropaneEntity, SensorEntity):
+    """A value read or derived from one tank."""
 
-        tank_id = tank_data.get("tank_id")
-        address = tank_data.get("address")
+    entity_description: PropaneSensorDescription
 
-        if not tank_id or not address:
-            continue
+    def __init__(
+        self,
+        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
+        tank: Tank,
+        description: PropaneSensorDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, tank, description.key)
+        self.entity_description = description
 
-        if not include_unmonitored and not tank_data.get("is_on_delivery_plan", True):
-            LOGGER.debug("Skipping unmonitored tank: %s", tank_id)
-            continue
-
-        entities.extend(
-            [
-                SuperiorPlusPropaneLevelSensor(coordinator, tank_data, region_config),
-                SuperiorPlusPropaneVolumeSensor(coordinator, tank_data, region_config),
-                SuperiorPlusPropaneCapacitySensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneReadingDateSensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneLastDeliverySensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneDaysSinceDeliverySensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneConsumptionTotalSensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneSmoothedConsumptionSensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneConsumptionRateSensor(
-                    coordinator, tank_data, region_config
-                ),
-                SuperiorPlusPropaneDataQualitySensor(
-                    coordinator, tank_data, region_config
-                ),
-            ]
-        )
-
-        if region_config.has_per_tank_price:
-            entities.append(
-                SuperiorPlusPropanePriceSensor(coordinator, tank_data, region_config)
+    async def async_added_to_hass(self) -> None:
+        """Rewrite clock-dependent values between polls."""
+        await super().async_added_to_hass()
+        if self.entity_description.follows_clock:
+            self.async_on_remove(
+                async_track_time_interval(self.hass, self._clock_tick, CLOCK_REFRESH)
             )
 
-    # Add average price sensor (reads from orders data, one per integration)
-    if tanks:
-        entities.append(
-            SuperiorPlusPropaneAveragePriceSensor(coordinator, tanks[0], region_config)
+    @callback
+    def _clock_tick(self, _now: datetime) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> SensorValue:
+        """Return the sensor value."""
+        tank = self.tank
+        if tank is None:
+            return None
+        return self.entity_description.value_fn(self.coordinator, tank)
+
+
+class DataQualitySensor(TankSensor):
+    """Data quality, with what the last reading revealed as attributes."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Flag a detected refill or an unusually large drop."""
+        status = self.coordinator.data.status.get(self.tank_id)
+        if status is None:
+            return None
+        return {
+            "refill_detected": status.refill_detected,
+            "consumption_anomaly": status.consumption_anomaly,
+        }
+
+
+@dataclass(frozen=True, kw_only=True)
+class PriceDescription(SensorEntityDescription):
+    """Describes an account-wide price; factor converts from price per volume."""
+
+    factor: float
+
+
+def _account_prices(rc: RegionConfig) -> list[PriceDescription]:
+    return [
+        PriceDescription(
+            key="average_price",
+            translation_key="average_price",
+            native_unit_of_measurement=rc.price_unit,
+            suggested_display_precision=4,
+            factor=rc.price_display_factor,
+        ),
+        # The Energy Dashboard needs the price in the unit consumption is in.
+        PriceDescription(
+            key="average_price_m3",
+            translation_key="average_price_energy",
+            native_unit_of_measurement=rc.energy_price_unit,
+            suggested_display_precision=4,
+            factor=1 / rc.volume_to_energy_factor,
+        ),
+    ]
+
+
+class AveragePriceSensor(SuperiorPlusPropaneEntity, SensorEntity):
+    """Average price paid across the account's order history."""
+
+    entity_description: PriceDescription
+
+    def __init__(
+        self,
+        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
+        tank: Tank,
+        description: PriceDescription,
+    ) -> None:
+        """Attach to the account's first tank, which keeps its unique ID stable."""
+        super().__init__(coordinator, tank, description.key)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """The price covers the whole account, not just this tank."""
+        return self.coordinator.last_update_success
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the average price."""
+        orders = self.coordinator.data.orders
+        return _scaled(
+            orders.average_price if orders else None, self.entity_description.factor
         )
-
-    async_add_entities(entities)
-
-
-class SuperiorPlusPropaneLevelSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Tank level percentage sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "level")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Level")
-        self._attr_native_unit_of_measurement = PERCENTAGE
-        self._attr_device_class = None
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_icon = "mdi:gauge"
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the current tank level percentage."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        level_str = tank_data.get("level", "unknown")
-        if level_str == "unknown":
-            return None
-
-        try:
-            return float(level_str)
-        except (ValueError, TypeError):
-            return None
-
-
-class SuperiorPlusPropaneVolumeSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Current volume sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "volume")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Current Volume")
-        self._attr_native_unit_of_measurement = region_config.volume_unit
-        self._attr_device_class = SensorDeviceClass.VOLUME_STORAGE
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_icon = "mdi:propane-tank"
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the current volume in tank."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        volume_str = tank_data.get("current_volume", "unknown")
-        if volume_str == "unknown":
-            return None
-
-        try:
-            return float(volume_str)
-        except (ValueError, TypeError):
-            return None
-
-
-class SuperiorPlusPropaneCapacitySensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Tank capacity sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "capacity")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Capacity")
-        self._attr_native_unit_of_measurement = region_config.volume_unit
-        self._attr_device_class = SensorDeviceClass.VOLUME_STORAGE
-        self._attr_state_class = None
-        self._attr_icon = "mdi:propane-tank-outline"
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the tank capacity."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        capacity_str = tank_data.get("tank_size", "unknown")
-        if capacity_str == "unknown":
-            return None
-
-        try:
-            return float(capacity_str)
-        except (ValueError, TypeError):
-            return None
-
-
-class SuperiorPlusPropaneReadingDateSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Reading date sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "reading_date")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Reading Date")
-        self._attr_device_class = None
-        self._attr_icon = "mdi:calendar-clock"
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the reading date."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        reading_date = tank_data.get("reading_date", "unknown")
-        return None if reading_date == "unknown" else reading_date
-
-
-class SuperiorPlusPropaneLastDeliverySensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Last delivery date sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "last_delivery")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Last Delivery")
-        self._attr_device_class = None
-        self._attr_icon = "mdi:truck-delivery"
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the last delivery date."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        delivery_date = tank_data.get("last_delivery", "unknown")
-        return None if delivery_date == "unknown" else delivery_date
-
-
-class SuperiorPlusPropanePriceSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Price per unit sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "price")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Price per Unit")
-        self._attr_native_unit_of_measurement = region_config.price_unit
-        self._attr_device_class = SensorDeviceClass.MONETARY
-        self._attr_state_class = None
-        self._attr_icon = "mdi:currency-usd"
-        self._price_display_factor = region_config.price_display_factor
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the price per unit."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        price_str = tank_data.get("price_per_unit", "unknown")
-        if price_str == "unknown":
-            return None
-
-        try:
-            return round(float(price_str) * self._price_display_factor, 5)
-        except (ValueError, TypeError):
-            return None
-
-
-class SuperiorPlusPropaneDaysSinceDeliverySensor(
-    SuperiorPlusPropaneEntity, SensorEntity
-):
-    """Days since last delivery sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "days_since_delivery")
-        self._attr_name = _build_sensor_name(
-            region_config, tank_data, "Days Since Delivery"
-        )
-        self._attr_native_unit_of_measurement = UnitOfTime.DAYS
-        self._attr_device_class = None
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_icon = "mdi:calendar-today"
-
-    @property
-    def native_value(self) -> int | None:
-        """Return days since last delivery."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        days_since = tank_data.get("days_since_delivery", "unknown")
-        if days_since == "unknown":
-            return None
-
-        try:
-            return int(days_since)
-        except (ValueError, TypeError):
-            return None
-
-
-class SuperiorPlusPropaneConsumptionTotalSensor(
-    SuperiorPlusPropaneEntity, SensorEntity
-):
-    """Total consumption sensor for energy dashboard."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "consumption_total")
-        self._attr_name = _build_sensor_name(
-            region_config, tank_data, "Total Consumption"
-        )
-        self._attr_native_unit_of_measurement = region_config.consumption_display_unit
-        self._attr_device_class = SensorDeviceClass.GAS
-        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
-        self._attr_icon = "mdi:fire"
-        self._display_factor = region_config.consumption_display_factor
-
-    @property
-    def native_value(self) -> float | None:
-        """Return total consumption in display units."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        return tank_data.get("consumption_total", 0.0) * self._display_factor
-
-
-class SuperiorPlusPropaneSmoothedConsumptionSensor(
-    SuperiorPlusPropaneEntity, SensorEntity
-):
-    """Total consumption with plateau steps interpolated to a linear ramp."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "consumption_smoothed")
-        self._attr_name = _build_sensor_name(
-            region_config, tank_data, "Smoothed Consumption"
-        )
-        self._attr_native_unit_of_measurement = region_config.consumption_display_unit
-        self._attr_device_class = SensorDeviceClass.GAS
-        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
-        self._attr_icon = "mdi:fire-circle"
-        self._display_factor = region_config.consumption_display_factor
-        self._tank_id = tank_data["tank_id"]
-
-    @property
-    def native_value(self) -> float | None:
-        """Return smoothed total consumption in display units."""
-        if not self._get_tank_data():
-            return None
-        return (
-            self.coordinator.get_smoothed_consumption_total(self._tank_id)
-            * self._display_factor
-        )
-
-
-class SuperiorPlusPropaneConsumptionRateSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Consumption rate sensor showing current hourly usage."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "consumption_rate")
-        self._attr_name = _build_sensor_name(
-            region_config, tank_data, "Consumption Rate"
-        )
-        self._attr_native_unit_of_measurement = region_config.rate_display_unit
-        self._attr_device_class = None
-        self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_icon = "mdi:speedometer"
-        self._display_factor = region_config.rate_display_factor
-
-    @property
-    def native_value(self) -> float | None:
-        """Return consumption rate in display units per hour."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        return tank_data.get("consumption_rate", 0.0) * self._display_factor
-
-
-class SuperiorPlusPropaneDataQualitySensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Data quality indicator sensor."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "data_quality")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Data Quality")
-        self._attr_device_class = None
-        self._attr_state_class = None
-        self._attr_icon = "mdi:shield-check"
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the data quality status."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return None
-
-        return tank_data.get("data_quality", "Unknown")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return additional attributes."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return {}
-
-        attrs: dict[str, Any] = {}
-        if tank_data.get("consumption_anomaly"):
-            attrs["consumption_anomaly"] = True
-            attrs["anomaly_reason"] = "Consumption exceeded expected threshold"
-        if tank_data.get("refill_detected"):
-            attrs["refill_detected"] = True
-            attrs["refill_reason"] = "Tank level increased since last reading"
-
-        return attrs
-
-    @property
-    def icon(self) -> str:
-        """Return dynamic icon based on quality."""
-        tank_data = self._get_tank_data()
-        if not tank_data:
-            return "mdi:shield-off"
-
-        quality = tank_data.get("data_quality", "Unknown")
-
-        if quality == "Good":
-            return "mdi:shield-check"
-        if quality == "Inconsistent Values":
-            return "mdi:shield-alert"
-        if quality in ("Invalid Level", "Invalid Tank Size", "Calculation Error"):
-            return "mdi:shield-off"
-        return "mdi:shield-outline"
-
-
-class SuperiorPlusPropaneAveragePriceSensor(SuperiorPlusPropaneEntity, SensorEntity):
-    """Average price sensor from orders data."""
-
-    def __init__(
-        self,
-        coordinator: SuperiorPlusPropaneDataUpdateCoordinator,
-        tank_data: dict[str, Any],
-        region_config: RegionConfig,
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = _build_unique_id(tank_data, "average_price")
-        self._attr_name = _build_sensor_name(region_config, tank_data, "Average Price")
-        self._attr_native_unit_of_measurement = region_config.price_unit
-        self._attr_device_class = SensorDeviceClass.MONETARY
-        self._attr_state_class = None
-        self._attr_icon = "mdi:cash-multiple"
-        self._price_display_factor = region_config.price_display_factor
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the average price from orders data."""
-        if not self.coordinator.data:
-            return None
-
-        orders = self.coordinator.data.get("orders", {})
-        if not orders:
-            return None
-
-        avg_price = orders.get("average_price")
-        if avg_price is None:
-            return None
-
-        try:
-            return round(float(avg_price) * self._price_display_factor, 5)
-        except (ValueError, TypeError):
-            return None

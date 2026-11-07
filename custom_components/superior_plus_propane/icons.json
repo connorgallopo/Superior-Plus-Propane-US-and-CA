@@ -1,0 +1,51 @@
+{
+  "entity": {
+    "sensor": {
+      "level": {
+        "default": "mdi:gauge"
+      },
+      "current_volume": {
+        "default": "mdi:propane-tank"
+      },
+      "capacity": {
+        "default": "mdi:propane-tank-outline"
+      },
+      "reading_date": {
+        "default": "mdi:calendar-clock"
+      },
+      "last_delivery": {
+        "default": "mdi:truck-delivery"
+      },
+      "days_since_delivery": {
+        "default": "mdi:calendar-today"
+      },
+      "total_consumption": {
+        "default": "mdi:fire"
+      },
+      "smoothed_consumption": {
+        "default": "mdi:fire-circle"
+      },
+      "consumption_rate": {
+        "default": "mdi:speedometer"
+      },
+      "price": {
+        "default": "mdi:currency-usd"
+      },
+      "average_price": {
+        "default": "mdi:cash-multiple"
+      },
+      "average_price_energy": {
+        "default": "mdi:cash-multiple"
+      },
+      "data_quality": {
+        "default": "mdi:shield-outline",
+        "state": {
+          "good": "mdi:shield-check",
+          "inconsistent_values": "mdi:shield-alert",
+          "invalid_level": "mdi:shield-off",
+          "invalid_tank_size": "mdi:shield-off"
+        }
+      }
+    }
+  }
+}

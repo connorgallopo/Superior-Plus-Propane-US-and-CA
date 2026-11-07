@@ -1,0 +1,170 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Superior Plus Propane (États-Unis et Canada)",
+        "menu_options": {
+          "import_account": "Importer un compte de l'intégration Superior Propane (superior_propane)",
+          "region": "Configurer un nouveau compte"
+        }
+      },
+      "import_account": {
+        "title": "Importer un compte",
+        "description": "Transfère un compte canadien de l'intégration superior_propane vers celle-ci. Les réglages, les totaux de consommation et les identifiants d'entités sont conservés, donc l'historique et le tableau de bord Énergie continuent de fonctionner. L'entrée de l'ancienne intégration est ensuite supprimée; désinstallez-la de HACS une fois terminé.",
+        "data": {
+          "import_from": "Compte"
+        }
+      },
+      "region": {
+        "title": "Superior Plus Propane (États-Unis et Canada)",
+        "description": "Choisissez le portail mySuperior de votre compte.",
+        "data": {
+          "region": "Région"
+        },
+        "data_description": {
+          "region": "Les comptes américains se connectent sur mysuperioraccountlogin.com, les comptes canadiens sur mysuperior.superiorpropane.com."
+        }
+      },
+      "credentials": {
+        "title": "Connexion",
+        "description": "Entrez le courriel et le mot de passe de votre compte mySuperior.",
+        "data": {
+          "username": "Courriel",
+          "password": "Mot de passe"
+        },
+        "data_description": {
+          "username": "Le courriel utilisé pour vous connecter au portail mySuperior.",
+          "password": "Votre mot de passe du portail mySuperior. Il est conservé dans Home Assistant et envoyé seulement au portail."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnexion",
+        "description": "Le portail mySuperior n'accepte plus le mot de passe enregistré. Entrez le mot de passe actuel.",
+        "data": {
+          "username": "Courriel",
+          "password": "Mot de passe"
+        },
+        "data_description": {
+          "username": "Le courriel utilisé pour vous connecter au portail mySuperior.",
+          "password": "Votre mot de passe du portail mySuperior. Il est conservé dans Home Assistant et envoyé seulement au portail."
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Le portail a refusé le courriel ou le mot de passe.",
+      "cannot_connect": "Impossible de joindre le portail mySuperior. Réessayez dans quelques minutes.",
+      "no_tanks": "Connexion réussie, mais le compte n'a aucun réservoir.",
+      "unknown": "Erreur inattendue. Le journal de Home Assistant contient les détails."
+    },
+    "abort": {
+      "already_configured": "Ce compte est déjà configuré.",
+      "reauth_successful": "Reconnexion réussie.",
+      "wrong_account": "Ce courriel appartient à un autre compte que celui à reconnecter."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options de Superior Propane",
+        "data": {
+          "update_interval": "Intervalle d'interrogation",
+          "adaptive_polling": "Interrogation adaptative",
+          "include_unmonitored_tanks": "Inclure les réservoirs sans plan de livraison",
+          "adaptive_thresholds": "Adapter les limites de consommation au réservoir",
+          "min_consumption_threshold": "Consommation minimale par lecture",
+          "max_consumption_threshold": "Consommation maximale par lecture"
+        },
+        "data_description": {
+          "update_interval": "Fréquence de consultation du portail. Avec l'interrogation adaptative, intervalle utilisé lorsqu'une nouvelle lecture est attendue.",
+          "adaptive_polling": "Apprend à quel moment les nouvelles lectures apparaissent et évite les consultations entre-temps. Utilise l'intervalle d'interrogation jusqu'à ce que quelques lectures aient été observées.",
+          "include_unmonitored_tanks": "Ajoute les réservoirs du compte qui ne sont pas sur un plan de livraison.",
+          "adaptive_thresholds": "Calcule la plage attendue de chaque baisse selon la taille du réservoir et le temps écoulé depuis la précédente. Désactivé, les deux limites fixes ci-dessous s'appliquent.",
+          "min_consumption_threshold": "Utilisée seulement si l'option ci-dessus est désactivée. Les baisses plus petites sont tout de même comptées.",
+          "max_consumption_threshold": "Utilisée seulement si l'option ci-dessus est désactivée. Les baisses plus grandes sont comptées et signalées par le capteur Qualité des données."
+        }
+      }
+    },
+    "error": {
+      "invalid_thresholds": "Le minimum doit être inférieur au maximum."
+    }
+  },
+  "selector": {
+    "region": {
+      "options": {
+        "us": "États-Unis",
+        "ca": "Canada"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "level": {
+        "name": "Niveau"
+      },
+      "current_volume": {
+        "name": "Volume actuel"
+      },
+      "capacity": {
+        "name": "Capacité"
+      },
+      "reading_date": {
+        "name": "Date de lecture"
+      },
+      "last_delivery": {
+        "name": "Dernière livraison"
+      },
+      "days_since_delivery": {
+        "name": "Jours depuis la livraison"
+      },
+      "total_consumption": {
+        "name": "Consommation totale"
+      },
+      "smoothed_consumption": {
+        "name": "Consommation lissée"
+      },
+      "consumption_rate": {
+        "name": "Taux de consommation"
+      },
+      "price": {
+        "name": "Prix unitaire"
+      },
+      "average_price": {
+        "name": "Prix moyen par litre"
+      },
+      "average_price_energy": {
+        "name": "Prix moyen par m³"
+      },
+      "data_quality": {
+        "name": "Qualité des données",
+        "state": {
+          "good": "Bonne",
+          "invalid_tank_size": "Taille de réservoir invalide",
+          "invalid_level": "Niveau invalide",
+          "inconsistent_values": "Niveau et volume incohérents"
+        },
+        "state_attributes": {
+          "refill_detected": {
+            "name": "Remplissage détecté"
+          },
+          "consumption_anomaly": {
+            "name": "Consommation anormale"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "Le portail mySuperior a refusé le courriel ou le mot de passe enregistré."
+    },
+    "no_tanks": {
+      "message": "Le portail mySuperior n'a listé aucun réservoir pour ce compte."
+    },
+    "cannot_connect": {
+      "message": "Impossible de lire le portail mySuperior : {error}"
+    },
+    "maintenance": {
+      "message": "Le portail mySuperior est en maintenance planifiée."
+    }
+  }
+}

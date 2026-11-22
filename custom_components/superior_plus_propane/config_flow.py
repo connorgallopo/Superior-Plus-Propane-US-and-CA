@@ -1,11 +1,17 @@
-"""Adds config flow for Superior Plus Propane."""
+"""Config flow for Superior Plus Propane."""
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import replace
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -18,7 +24,9 @@ from .api import (
     create_api_client,
 )
 from .const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_ADAPTIVE_THRESHOLDS,
+    CONF_IMPORT_FROM,
     CONF_INCLUDE_UNMONITORED,
     CONF_MAX_THRESHOLD,
     CONF_MIN_THRESHOLD,
@@ -27,372 +35,263 @@ from .const import (
     DOMAIN,
     LOGGER,
 )
-from .region import get_region_config
+from .fork_import import importable_entries, imported_options
+from .region import REGION_CONFIGS, get_region_config
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from homeassistant.config_entries import ConfigEntry
+
+CREDENTIALS_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_USERNAME): selector.TextSelector(
+            selector.TextSelectorConfig(
+                type=selector.TextSelectorType.EMAIL, autocomplete="username"
+            )
+        ),
+        vol.Required(CONF_PASSWORD): selector.TextSelector(
+            selector.TextSelectorConfig(
+                type=selector.TextSelectorType.PASSWORD,
+                autocomplete="current-password",
+            )
+        ),
+    }
+)
 
 
-class SuperiorPlusPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+class SuperiorPlusPropaneFlowHandler(ConfigFlow, domain=DOMAIN):
     """Config flow for Superior Plus Propane."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the flow."""
-        self._region: str = "us"
+        self._region = "us"
 
     async def async_step_user(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Step 1: Region selection."""
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer to import an account from superior_propane when it has one."""
+        if importable_entries(self.hass):
+            return self.async_show_menu(
+                step_id="user", menu_options=["import_account", "region"]
+            )
+        return await self.async_step_region(user_input)
+
+    async def async_step_import_account(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Take over an account from the superior_propane integration."""
+        sources = {entry.entry_id: entry for entry in importable_entries(self.hass)}
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._region = user_input.get(CONF_REGION, "us")
+            source = sources[user_input[CONF_IMPORT_FROM]]
+            credentials = {
+                CONF_USERNAME: source.data[CONF_USERNAME],
+                CONF_PASSWORD: source.data[CONF_PASSWORD],
+            }
+            await self.async_set_unique_id(slugify(credentials[CONF_USERNAME]))
+            self._abort_if_unique_id_configured()
+            errors = await self._async_try_login("ca", credentials)
+            if not errors:
+                return self.async_create_entry(
+                    title=credentials[CONF_USERNAME],
+                    data={
+                        CONF_REGION: "ca",
+                        **credentials,
+                        CONF_IMPORT_FROM: source.entry_id,
+                    },
+                    options=imported_options(source),
+                )
+
+        return self.async_show_form(
+            step_id="import_account",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_IMPORT_FROM, default=next(iter(sources))
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(value=entry_id, label=e.title)
+                                for entry_id, e in sources.items()
+                            ]
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_region(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the portal: US and Canada run separate sites."""
+        if user_input is not None:
+            self._region = user_input[CONF_REGION]
             return await self.async_step_credentials()
 
         return self.async_show_form(
-            step_id="user",
+            step_id="region",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_REGION, default="us"): selector.SelectSelector(
                         selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(
-                                    value="us", label="United States"
-                                ),
-                                selector.SelectOptionDict(value="ca", label="Canada"),
-                            ],
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        ),
-                    ),
+                            options=list(REGION_CONFIGS),
+                            translation_key="region",
+                        )
+                    )
                 }
             ),
         )
 
     async def async_step_credentials(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Step 2: Credentials and options."""
-        region_config = get_region_config(self._region)
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Log in to the portal to check the account."""
         errors: dict[str, str] = {}
-
         if user_input is not None:
-            try:
-                await self._test_credentials(
-                    region=self._region,
-                    username=user_input[CONF_USERNAME],
-                    password=user_input[CONF_PASSWORD],
+            await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
+            self._abort_if_unique_id_configured()
+            errors = await self._async_try_login(self._region, user_input)
+            if not errors:
+                return self.async_create_entry(
+                    title=user_input[CONF_USERNAME],
+                    data={CONF_REGION: self._region, **user_input},
                 )
-            except SuperiorPlusPropaneApiClientAuthenticationError as exc:
-                LOGGER.warning(exc)
-                errors["base"] = "auth"
-            except SuperiorPlusPropaneApiClientCommunicationError as exc:
-                LOGGER.error(exc)
-                errors["base"] = "connection"
-            except SuperiorPlusPropaneApiClientError as exc:
-                LOGGER.exception(exc)
-                errors["base"] = "unknown"
-            else:
-                min_val = user_input.get(CONF_MIN_THRESHOLD)
-                max_val = user_input.get(CONF_MAX_THRESHOLD)
-                if min_val is not None and max_val is not None and min_val >= max_val:
-                    errors["base"] = "invalid_thresholds"
-                else:
-                    await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
-                    self._abort_if_unique_id_configured()
-
-                    title = (
-                        f"Superior Plus Propane ({user_input[CONF_USERNAME]})"
-                        if self._region == "us"
-                        else f"Superior Propane ({user_input[CONF_USERNAME]})"
-                    )
-
-                    return self.async_create_entry(
-                        title=title,
-                        data={
-                            CONF_REGION: self._region,
-                            CONF_USERNAME: user_input[CONF_USERNAME],
-                            CONF_PASSWORD: user_input[CONF_PASSWORD],
-                            CONF_UPDATE_INTERVAL: user_input.get(
-                                CONF_UPDATE_INTERVAL,
-                                region_config.default_update_interval,
-                            ),
-                            CONF_INCLUDE_UNMONITORED: user_input.get(
-                                CONF_INCLUDE_UNMONITORED, False
-                            ),
-                            CONF_ADAPTIVE_THRESHOLDS: user_input.get(
-                                CONF_ADAPTIVE_THRESHOLDS, True
-                            ),
-                            CONF_MIN_THRESHOLD: user_input.get(
-                                CONF_MIN_THRESHOLD,
-                                region_config.default_min_threshold,
-                            ),
-                            CONF_MAX_THRESHOLD: user_input.get(
-                                CONF_MAX_THRESHOLD,
-                                region_config.default_max_threshold,
-                            ),
-                        },
-                    )
-
-        volume_unit = region_config.volume_unit
 
         return self.async_show_form(
             step_id="credentials",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_USERNAME,
-                        default=(user_input or {}).get(CONF_USERNAME, vol.UNDEFINED),
-                    ): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.EMAIL,
-                        ),
-                    ),
-                    vol.Required(CONF_PASSWORD): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.PASSWORD,
-                        ),
-                    ),
-                    vol.Optional(
-                        CONF_UPDATE_INTERVAL,
-                        default=region_config.default_update_interval,
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(
-                            min=300,
-                            max=86400,
-                            step=300,
-                            unit_of_measurement="seconds",
-                            mode=selector.NumberSelectorMode.BOX,
-                        ),
-                    ),
-                    vol.Optional(
-                        CONF_INCLUDE_UNMONITORED,
-                        default=False,
-                    ): selector.BooleanSelector(),
-                    vol.Optional(
-                        CONF_ADAPTIVE_THRESHOLDS,
-                        default=True,
-                    ): selector.BooleanSelector(),
-                    vol.Optional(
-                        CONF_MIN_THRESHOLD,
-                        default=region_config.default_min_threshold,
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(
-                            min=0.01,
-                            max=5.0,
-                            step=0.01,
-                            unit_of_measurement=volume_unit,
-                            mode=selector.NumberSelectorMode.BOX,
-                        ),
-                    ),
-                    vol.Optional(
-                        CONF_MAX_THRESHOLD,
-                        default=region_config.default_max_threshold,
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(
-                            min=1.0,
-                            max=100.0,
-                            step=1.0,
-                            unit_of_measurement=volume_unit,
-                            mode=selector.NumberSelectorMode.BOX,
-                        ),
-                    ),
-                },
+            data_schema=self.add_suggested_values_to_schema(
+                CREDENTIALS_SCHEMA, user_input
             ),
             errors=errors,
         )
 
     async def async_step_reauth(
         self,
-        entry_data: dict[str, Any],  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Handle re-authentication trigger."""
+        entry_data: Mapping[str, Any],  # noqa: ARG002
+    ) -> ConfigFlowResult:
+        """Start re-authentication after the portal rejected the password."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Handle re-authentication credentials."""
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the current password of the same account."""
+        entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
-
         if user_input is not None:
-            reauth_entry = self._get_reauth_entry()
-            region = reauth_entry.data.get(CONF_REGION, "us")
-            try:
-                await self._test_credentials(
-                    region=region,
-                    username=user_input[CONF_USERNAME],
-                    password=user_input[CONF_PASSWORD],
-                )
-            except SuperiorPlusPropaneApiClientAuthenticationError:
-                errors["base"] = "auth"
-            except SuperiorPlusPropaneApiClientCommunicationError:
-                errors["base"] = "connection"
-            except SuperiorPlusPropaneApiClientError as exc:
-                LOGGER.exception(exc)
-                errors["base"] = "unknown"
-            else:
+            await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
+            self._abort_if_unique_id_mismatch(reason="wrong_account")
+            errors = await self._async_try_login(entry.data[CONF_REGION], user_input)
+            if not errors:
                 return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data={
-                        **reauth_entry.data,
-                        CONF_USERNAME: user_input[CONF_USERNAME],
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                    },
+                    entry, data_updates=user_input
                 )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_USERNAME): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.EMAIL,
-                        ),
-                    ),
-                    vol.Required(CONF_PASSWORD): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.PASSWORD,
-                        ),
-                    ),
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                CREDENTIALS_SCHEMA,
+                user_input or {CONF_USERNAME: entry.data[CONF_USERNAME]},
             ),
             errors=errors,
         )
 
-    async def _test_credentials(
-        self, region: str, username: str, password: str
-    ) -> None:
-        """Validate credentials using the appropriate API client."""
-        region_config = get_region_config(region)
+    async def _async_try_login(
+        self, region: str, credentials: dict[str, Any]
+    ) -> dict[str, str]:
+        """Return form errors, empty if the login worked and found tanks."""
+        # A person is waiting on the form: give up quickly instead of using
+        # the patient retries of background polling.
+        region_config = replace(
+            get_region_config(region), max_api_retries=2, retry_delay_seconds=1
+        )
         client = create_api_client(
-            region=region,
-            username=username,
-            password=password,
-            session=async_create_clientsession(self.hass),
-            region_config=region_config,
+            region,
+            credentials[CONF_USERNAME],
+            credentials[CONF_PASSWORD],
+            partial(async_create_clientsession, self.hass, auto_cleanup=False),
+            region_config,
         )
         try:
-            if not await client.async_test_connection():
-                msg = "Connection test failed"
-                raise SuperiorPlusPropaneApiClientAuthenticationError(msg)
+            tanks = await client.async_get_tanks()
+        except SuperiorPlusPropaneApiClientAuthenticationError:
+            return {"base": "invalid_auth"}
+        except SuperiorPlusPropaneApiClientCommunicationError as exc:
+            LOGGER.debug("Login check could not reach the portal: %s", exc)
+            return {"base": "cannot_connect"}
+        except SuperiorPlusPropaneApiClientError:
+            LOGGER.exception("Unexpected portal response during the login check")
+            return {"base": "unknown"}
         finally:
-            await client.async_close()
+            client.close()
+        return {} if tanks else {"base": "no_tanks"}
 
     @staticmethod
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,  # noqa: ARG004
-    ) -> config_entries.OptionsFlow:
+        config_entry: ConfigEntry,  # noqa: ARG004
+    ) -> SuperiorPlusPropaneOptionsFlow:
         """Get the options flow for this handler."""
-        return SuperiorPlusPropaneOptionsFlowHandler()
+        return SuperiorPlusPropaneOptionsFlow()
 
 
-class SuperiorPlusPropaneOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle options flow for Superior Plus Propane."""
+class SuperiorPlusPropaneOptionsFlow(OptionsFlowWithReload):
+    """Polling and consumption tracking settings."""
 
     async def async_step_init(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> config_entries.ConfigFlowResult:
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            min_threshold = user_input.get(CONF_MIN_THRESHOLD)
-            max_threshold = user_input.get(CONF_MAX_THRESHOLD)
             if (
-                min_threshold is not None
-                and max_threshold is not None
-                and min_threshold >= max_threshold
+                not user_input[CONF_ADAPTIVE_THRESHOLDS]
+                and user_input[CONF_MIN_THRESHOLD] >= user_input[CONF_MAX_THRESHOLD]
             ):
-                return self.async_show_form(
-                    step_id="init",
-                    data_schema=self._get_options_schema(),
-                    errors={"base": "invalid_thresholds"},
-                )
+                errors["base"] = "invalid_thresholds"
+            else:
+                return self.async_create_entry(data=user_input)
 
-            data = dict(self.config_entry.data)
-            data.update(user_input)
-            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
-            return self.async_create_entry(title="", data={})
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self._get_options_schema(),
+        region_config = get_region_config(self.config_entry.data[CONF_REGION])
+        volume = selector.NumberSelectorConfig(
+            min=0,
+            mode=selector.NumberSelectorMode.BOX,
+            unit_of_measurement=region_config.volume_unit,
+            step="any",
         )
-
-    def _get_options_schema(self) -> vol.Schema:
-        """Get the options schema with current values."""
-        region = self.config_entry.data.get(CONF_REGION, "us")
-        region_config = get_region_config(region)
-        volume_unit = region_config.volume_unit
-
-        current_interval = self.config_entry.data.get(
-            CONF_UPDATE_INTERVAL, region_config.default_update_interval
-        )
-        current_adaptive = self.config_entry.data.get(CONF_ADAPTIVE_THRESHOLDS, True)
-        current_include_unmonitored = self.config_entry.data.get(
-            CONF_INCLUDE_UNMONITORED, False
-        )
-        current_min = self.config_entry.data.get(
-            CONF_MIN_THRESHOLD, region_config.default_min_threshold
-        )
-        current_max = self.config_entry.data.get(
-            CONF_MAX_THRESHOLD, region_config.default_max_threshold
-        )
-
-        return vol.Schema(
+        schema = vol.Schema(
             {
-                vol.Optional(
+                vol.Required(
                     CONF_UPDATE_INTERVAL,
-                    default=current_interval,
+                    default=region_config.default_update_interval,
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=300,
                         max=86400,
                         step=300,
-                        unit_of_measurement="seconds",
+                        unit_of_measurement="s",
                         mode=selector.NumberSelectorMode.BOX,
-                    ),
+                    )
                 ),
-                vol.Optional(
-                    CONF_INCLUDE_UNMONITORED,
-                    default=current_include_unmonitored,
-                ): selector.BooleanSelector(),
-                vol.Optional(
-                    CONF_ADAPTIVE_THRESHOLDS,
-                    default=current_adaptive,
-                    description={"suggested_value": current_adaptive},
-                ): selector.BooleanSelector(),
-                vol.Optional(
-                    CONF_MIN_THRESHOLD,
-                    default=current_min,
-                    description={
-                        "suggested_value": current_min,
-                        "suffix": ("Only used when adaptive thresholds are disabled"),
-                    },
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0.01,
-                        max=5.0,
-                        step=0.01,
-                        unit_of_measurement=volume_unit,
-                        mode=selector.NumberSelectorMode.BOX,
-                    ),
-                ),
-                vol.Optional(
-                    CONF_MAX_THRESHOLD,
-                    default=current_max,
-                    description={
-                        "suggested_value": current_max,
-                        "suffix": ("Only used when adaptive thresholds are disabled"),
-                    },
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=1.0,
-                        max=100.0,
-                        step=1.0,
-                        unit_of_measurement=volume_unit,
-                        mode=selector.NumberSelectorMode.BOX,
-                    ),
-                ),
+                vol.Required(CONF_ADAPTIVE_POLLING, default=True): bool,
+                vol.Required(CONF_INCLUDE_UNMONITORED, default=False): bool,
+                vol.Required(CONF_ADAPTIVE_THRESHOLDS, default=True): bool,
+                vol.Required(
+                    CONF_MIN_THRESHOLD, default=region_config.default_min_threshold
+                ): selector.NumberSelector(volume),
+                vol.Required(
+                    CONF_MAX_THRESHOLD, default=region_config.default_max_threshold
+                ): selector.NumberSelector(volume),
             }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or self.config_entry.options
+            ),
+            errors=errors,
         )

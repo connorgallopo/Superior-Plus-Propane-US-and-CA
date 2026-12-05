@@ -1,54 +1,55 @@
----
 name: "Bug report"
-description: "Report a bug with the integration"
+description: "Something in the integration does not work as described"
+labels: ["bug"]
 body:
-- type: markdown
-  attributes:
-    value: Before you open a new issue, search through the existing issues to see if others have had the same problem.
-- type: textarea
-  attributes:
-    label: "System Health details"
-    description: "Paste the data from the System Health card in Home Assistant (https://www.home-assistant.io/more-info/system-health#github-issues)"
-  validations:
-    required: true
-- type: checkboxes
-  attributes:
-    label: Checklist
-    options:
-      - label: I have enabled debug logging for my installation.
-        required: true
-      - label: I have filled out the issue template to the best of my ability.
-        required: true
-      - label: This issue only contains 1 issue (if you have multiple issues, open one issue for each issue).
-        required: true
-      - label: This issue is not a duplicate issue of any [previous issues](https://github.com/ludeeus/integration_blueprint/issues?q=is%3Aissue+label%3A%22Bug%22+)..
-        required: true
-- type: textarea
-  attributes:
-    label: "Describe the issue"
-    description: "A clear and concise description of what the issue is."
-  validations:
-    required: true
-- type: textarea
-  attributes:
-    label: Reproduction steps
-    description: "Without steps to reproduce, it will be hard to fix. It is very important that you fill out this part. Issues without it will be closed."
-    value: |
-      1.
-      2.
-      3.
-      ...
-  validations:
-    required: true
-- type: textarea
-  attributes:
-    label: "Debug logs"
-    description: "To enable debug logs check this https://www.home-assistant.io/integrations/logger/, this **needs** to include _everything_ from startup of Home Assistant to the point where you encounter the issue."
-    render: text
-  validations:
-    required: true
-
-- type: textarea
-  attributes:
-    label: "Diagnostics dump"
-    description: "Drag the diagnostics dump file here. (see https://www.home-assistant.io/integrations/diagnostics/ for info)"
+  - type: markdown
+    attributes:
+      value: |
+        Search the [existing issues](https://github.com/connorgallopo/Superior-Plus-Propane/issues?q=is%3Aissue) first; someone may have reported it already.
+  - type: dropdown
+    attributes:
+      label: Portal
+      options:
+        - United States (mysuperioraccountlogin.com)
+        - Canada (mysuperior.superiorpropane.com)
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Integration version
+      description: "Shown on the integration's page under Settings > Devices & services, and in the Marketplace (HACS before Home Assistant 2026.11)."
+      placeholder: "2.5.0"
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.1"
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened
+      description: "What you expected, and what you saw instead. Include sensor names and values if they are wrong."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: textarea
+    attributes:
+      label: Diagnostics
+      description: |
+        Settings > Devices & services > Superior Plus Propane > three-dot menu > Download diagnostics, then drag the file here.
+        Your email, password, addresses, customer numbers and serial numbers are removed from it. It works even while the integration fails to set up.
+  - type: textarea
+    attributes:
+      label: Debug logs
+      description: |
+        Optional, but often needed for login or portal problems. On the integration's page choose "Enable debug logging", reproduce the problem, then "Disable debug logging" to download the log.
+        Check it for anything personal before posting.
+      render: text

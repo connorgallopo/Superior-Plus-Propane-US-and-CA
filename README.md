@@ -1,314 +1,202 @@
-# Superior Plus Propane Home Assistant Integration
+# Superior Plus Propane (US) and Superior Propane (Canada) for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/custom-components/hacs)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Marketplace-custom_repository-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![GitHub Release](https://img.shields.io/github/release/connorgallopo/Superior-Plus-Propane.svg)](https://github.com/connorgallopo/Superior-Plus-Propane/releases)
+[![Tests](https://github.com/connorgallopo/Superior-Plus-Propane/actions/workflows/tests.yml/badge.svg)](https://github.com/connorgallopo/Superior-Plus-Propane/actions/workflows/tests.yml)
 
-A custom Home Assistant integration for monitoring propane tanks via the mySuperior customer portals. Supports both **Superior Plus Propane** (United States) and **Superior Propane** (Canada) with automatic consumption tracking for the Energy Dashboard.
+Shows your propane tank's level, volume, deliveries and price in Home Assistant, and tracks how much you use so propane can appear in the Energy Dashboard. It reads the same data you see when you sign in to the mySuperior customer portal.
 
-## Supported Regions
+| Country | Company | Portal you sign in to | Tank volume | Consumption |
+|---------|---------|-----------------------|-------------|-------------|
+| United States | [Superior Plus Propane](https://www.superiorpluspropane.com/) | [mysuperioraccountlogin.com](https://mysuperioraccountlogin.com/) | gallons | ft³ of gas |
+| Canada | [Superior Propane](https://www.superiorpropane.com/) | [mysuperior.superiorpropane.com](https://mysuperior.superiorpropane.com/) | litres | m³ of gas |
 
-| Region | Provider | Portal | Units |
-|--------|----------|--------|-------|
-| United States | [Superior Plus Propane](https://www.superiorpluspropane.com/) | [mysuperioraccountlogin.com](https://mysuperioraccountlogin.com/) | Gallons, ft³ |
-| Canada | [Superior Propane](https://www.superiorpropane.com/) | [mysuperior.superiorpropane.com](https://mysuperior.superiorpropane.com/) | Litres, m³ |
+The two companies run separate portals with separate logins. Pick the one you use during setup.
 
-Both providers operate under the Superior Plus LP umbrella. Each has its own customer portal with separate login credentials.
+## What you need
 
-## Features
+- Home Assistant 2025.8 or newer
+- A mySuperior portal account (the email and password you sign in with), with at least one tank on it
 
-- **US and Canadian Support**: Works with both Superior Plus Propane (US) and Superior Propane (CA) accounts
-- **Multi-Tank Support**: Automatically discovers and monitors all tanks on your account
-- **Energy Dashboard Integration**: Consumption tracking with `state_class: total_increasing` for Home Assistant's Energy Dashboard
-- **Consumption Tracking**: Monitors usage between readings, detects refills, flags anomalies
-- **Configurable Thresholds**: Dynamic consumption thresholds that adapt to tank size and polling interval, or set your own
-- **Persistent Totals**: Consumption data survives Home Assistant restarts
-- **HACS Compatible**: Install and update through HACS
+## Install
 
-## Tank Data Tracked
+[![Open this repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=connorgallopo&repository=Superior-Plus-Propane&category=integration)
 
-For each propane tank on your account, the integration creates the following sensors:
+The button opens this repository in the Marketplace, or in HACS on older versions. To add it by hand:
 
-### Primary Metrics
+### Home Assistant 2026.11 and newer: Marketplace
 
-| Sensor | US Unit | CA Unit | Description |
-|--------|---------|---------|-------------|
-| Tank Level | % | % | Current fill percentage |
-| Current Volume | gal | L | Volume currently in tank |
-| Tank Capacity | gal | L | Total tank size |
+1. Go to **Settings > Marketplace** and select **Add from link** in the upper-right corner.
+2. Enter `connorgallopo/Superior-Plus-Propane` and select **Add**. The first time you add a repository from a link, Home Assistant asks you to connect a GitHub account.
+3. Open **Superior Plus Propane (US & Canada)** and select **Install**. No restart is needed; go on to [Set up](#set-up).
 
-### Delivery & Service
+Updates show up like any other Home Assistant update and need a restart, which Home Assistant offers to do for you.
 
-| Sensor | Description |
-|--------|-------------|
-| Reading Date | When the level was last measured |
-| Last Delivery | Date of most recent propane delivery |
-| Days Since Delivery | Calculated days since last fill |
-| Price per Unit | Current pricing in USD/ft³ (US only) |
-| Average Price | Average price paid from order history (CAD/L for CA, USD/ft³ for US) |
+### Home Assistant 2025.8 to 2026.10: HACS
 
-### Energy Dashboard Sensors
+1. In HACS, open the three-dot menu, choose **Custom repositories**, and add `https://github.com/connorgallopo/Superior-Plus-Propane` as an **Integration**.
+2. Download **Superior Plus Propane (US & Canada)**.
+3. Restart Home Assistant.
 
-| Sensor | US Unit | CA Unit | State Class | Description |
-|--------|---------|---------|-------------|-------------|
-| Total Consumption | ft³ | L | `total_increasing` | Cumulative gas usage |
-| Consumption Rate | ft³/h | L/h | `measurement` | Current usage rate |
+### Manually
 
-### Data Quality
+1. Download the latest [release](https://github.com/connorgallopo/Superior-Plus-Propane/releases).
+2. Copy `custom_components/superior_plus_propane` into the `custom_components` folder of your Home Assistant configuration.
+3. Restart Home Assistant.
 
-| Sensor | Description |
-|--------|-------------|
-| Data Quality | Validation status: Good, Invalid Tank Size, Invalid Level, Inconsistent Values, or Calculation Error |
+## Set up
 
-## Installation
+[![Add the integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=superior_plus_propane)
 
-### HACS (Recommended)
+1. Click the button above, or go to **Settings > Devices & services > Add integration** and search for **Superior Plus Propane**.
+2. Choose your country.
+3. Enter the email and password you use for the mySuperior portal.
 
-1. Open HACS in Home Assistant
-2. Go to "Integrations"
-3. Click the three dots menu, then "Custom repositories"
-4. Add this repository URL: `https://github.com/connorgallopo/Superior-Plus-Propane`
-5. Category: "Integration"
-6. Click "Add"
-7. Search for "Superior Plus Propane" in HACS and click "Download"
-8. Restart Home Assistant
-9. Go to Settings > Devices & Services > Add Integration
-10. Search for "Superior Plus Propane"
+Every tank on the account appears as a device. Tanks added to the account later show up on their own. Settings such as the polling interval start with defaults you can change later; see [Options](#options).
 
-If you already have the custom repository added (e.g., from a previous install), skip steps 3-6 and search HACS directly.
+### Moving from the superior_propane integration
 
-### Manual Installation
+If your Canadian account is set up with the `superior_propane` custom integration, you can move it over without losing history. Install this integration and start setup as above. Home Assistant offers **Import an account** before asking for your country; choose it and pick the account. Settings, consumption totals and entity IDs carry over, so long-term statistics and Energy Dashboard settings keep working. The old entry is removed; uninstall the other integration from the Marketplace (or HACS) afterwards.
 
-1. Download the latest release from [GitHub Releases](https://github.com/connorgallopo/Superior-Plus-Propane/releases)
-2. Copy the `custom_components/superior_plus_propane` folder to your Home Assistant `custom_components` directory
-3. Restart Home Assistant
-4. Add the integration through Settings, then Devices & Services, then Add Integration
+## Sensors
 
-## Configuration
+Each tank gets these sensors:
 
-### Prerequisites
+| Sensor | US | Canada | What it shows |
+|--------|----|--------|---------------|
+| Level | % | % | How full the tank is |
+| Current volume | gal | L | Propane in the tank |
+| Capacity | gal | L | Tank size |
+| Reading date | date | date and time | When the tank's monitor last reported |
+| Last delivery | date | date | Most recent delivery |
+| Days since delivery | days | days | Days since that delivery |
+| Total consumption | ft³ | m³ | Propane used since the integration was set up, as gas volume, for the Energy Dashboard |
+| Smoothed consumption | ft³ | m³ | The same total, spread evenly over time instead of rising in steps |
+| Consumption rate | ft³/h | L/h | Average use per hour over the most recent drop |
+| Price per unit | USD/ft³ | | Your current price, per ft³ so it matches consumption |
+| Data quality | | | Whether the latest reading made sense (diagnostic) |
 
-- An active account with one of:
-  - **US**: [Superior Plus Propane mySuperior portal](https://mysuperioraccountlogin.com/)
-  - **Canada**: [Superior Propane mySuperior portal](https://mysuperior.superiorpropane.com/)
-- Email address and password for your portal account
+Canadian accounts also get two account-wide prices, averaged over your delivery history: **Average price per litre** (CAD/L) and **Average price per m³** (CAD/m³).
 
-### Setup Steps
+Sensors are named after the tank's device: the address for US tanks, the tank name from the portal for Canadian ones. A US tank at 123 Main Street gets `sensor.123_main_street_level`; a Canadian tank named "Cottage" gets `sensor.cottage_level`.
 
-1. **Add Integration**: Settings, then Devices & Services, then Add Integration
-2. **Search**: Look for "Superior Plus Propane"
-3. **Select Region**: Choose United States or Canada
-4. **Enter Credentials**: Your mySuperior portal email and password
-5. **Configure Options**: Update interval, threshold settings, unmonitored tank visibility
-6. **Done**: The integration discovers all tanks on your account
+### How consumption is counted
 
-### Configuration Options
+Tank monitors report the level in steps, usually once a day. Each time the volume drops, the drop is added to Total consumption, converted to the volume the propane takes up as gas. That is the unit Home Assistant uses for gas meters, and what the Energy Dashboard expects.
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| Update Interval | 3600s (US) / 7200s (CA) | How often to poll for new data (300-86400 seconds) |
-| Include Unmonitored Tanks | Off | Show tanks not on a delivery plan |
-| Dynamic Consumption Thresholds | On | Automatically adjust thresholds based on tank size. Recommended for most users. |
-| Min Consumption Threshold | 0.01 | Per-reading minimum (only used when dynamic thresholds are off) |
-| Max Consumption Threshold | 25.0 | Per-reading maximum (only used when dynamic thresholds are off) |
+- A rise of 5% of the tank or more counts as a delivery. Smaller rises are gauge noise and are ignored, so the same propane is never counted twice.
+- A reading whose level and volume disagree is skipped, and Data quality says why: `good`, `invalid_tank_size`, `invalid_level` or `inconsistent_values`.
+- A drop larger than expected for the time since the previous one is still counted, and Data quality's `consumption_anomaly` attribute turns on. A delivery turns on `refill_detected`.
+- Totals are kept across restarts.
 
-All options can be changed after setup through the integration's "Configure" button in Settings, then Devices & Services.
+Total consumption rises in steps, one per reading. Smoothed consumption spreads each step over the time it took, which makes hourly graphs easier to read. Both work in the Energy Dashboard; pick one.
 
-## Entity Naming
+## Energy Dashboard
 
-### United States
+1. Go to **Settings > Dashboards > Energy** and add a **Gas** source.
+2. Pick your tank's **Total consumption** (or **Smoothed consumption**).
+3. For the cost, choose **Use an entity with current price**: **Price per unit** for US accounts, **Average price per m³** for Canadian accounts.
 
-US entities use the full integration domain and tank address:
+## Options
 
-```
-sensor.superior_plus_propane_123_main_street_level
-sensor.superior_plus_propane_123_main_street_current_volume
-sensor.superior_plus_propane_123_main_street_capacity
-sensor.superior_plus_propane_123_main_street_reading_date
-sensor.superior_plus_propane_123_main_street_last_delivery
-sensor.superior_plus_propane_123_main_street_price_per_unit
-sensor.superior_plus_propane_123_main_street_days_since_delivery
-sensor.superior_plus_propane_123_main_street_total_consumption
-sensor.superior_plus_propane_123_main_street_consumption_rate
-sensor.superior_plus_propane_123_main_street_data_quality
-sensor.superior_plus_propane_123_main_street_average_price
-```
+Open **Settings > Devices & services > Superior Plus Propane > Configure**. Saving reloads the integration.
 
-### Canada
+| Option | Default | What it does |
+|--------|---------|--------------|
+| Polling interval | 1 hour (US), 2 hours (Canada) | How often to check the portal, between 5 minutes and 24 hours |
+| Adaptive polling | On | After a few readings, checks only around the time a new one is due. A tank that reports daily is checked a handful of times a day instead of every interval. |
+| Include tanks without a delivery plan | Off | Also add tanks on the account that are not on a delivery plan |
+| Scale consumption limits to the tank | On | Decides what counts as an unusually large drop from the tank size and the time since the previous drop |
+| Minimum / maximum consumption per reading | 0.01 / 25 | Fixed limits, used only when the option above is off |
 
-CA entities use Home Assistant's `has_entity_name` convention. Entity IDs are derived from the tank name shown in the mySuperior portal (e.g., "Tank Number 1"):
+The limits only decide what gets flagged. Every drop is counted.
 
-```
-sensor.tank_number_1_level
-sensor.tank_number_1_current_volume
-sensor.tank_number_1_capacity
-sensor.tank_number_1_reading_date
-sensor.tank_number_1_last_delivery
-sensor.tank_number_1_days_since_delivery
-sensor.tank_number_1_total_consumption
-sensor.tank_number_1_consumption_rate
-sensor.tank_number_1_data_quality
-sensor.tank_number_1_average_price
-```
+## Automation examples
 
-Your actual entity IDs depend on how your tanks are named in the CA portal. Check Settings > Devices & Services to see your exact entity IDs.
+Replace the entity IDs with yours; the automation editor fills them in for you.
 
-## Energy Dashboard Integration
+Low tank:
 
-The integration creates consumption sensors compatible with Home Assistant's Energy Dashboard:
-
-1. Go to Settings, then Dashboards, then Energy
-2. Add a Gas source
-3. Select your tank's "Total Consumption" sensor
-4. View your propane usage alongside other energy sources
-
-How consumption tracking works:
-
-- Compares volume readings between polls to calculate usage
-- Converts to the appropriate energy unit (ft³ for US, litres for CA)
-- Detects refills (volume increase) and excludes them from totals
-- Validates consumption against configurable thresholds
-- Persists totals to Home Assistant storage so they survive restarts
-
-## Device Organization
-
-Each propane tank appears as a separate device in Home Assistant:
-
-| Field | US | CA |
-|-------|----|----|
-| Device Name | Propane Tank - [Address] | [Tank name from portal] (e.g., "Tank Number 1") |
-| Manufacturer | Superior Plus Propane | Superior Propane |
-| Model | e.g. "500 Gallon Tank" | e.g. "1000 Litre Tank" |
-
-All sensors for a tank are grouped under its device.
-
-## Automation Examples
-
-Replace the entity IDs below with your actual entity IDs. You can find them in Settings > Devices & Services, or create automations through the visual editor in Settings > Automations which will fill in the entity IDs for you.
-
-### Low Tank Alert (US)
 ```yaml
 automation:
-  - alias: "Propane Tank Low"
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.superior_plus_propane_123_main_street_level
+  - alias: "Propane tank low"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.123_main_street_level
         below: 20
-    action:
-      - service: notify.mobile_app
+    actions:
+      - action: notify.mobile_app_your_phone
         data:
-          message: "Propane tank is at {{ states('sensor.superior_plus_propane_123_main_street_level') }}%"
+          message: "Propane tank is at {{ states('sensor.123_main_street_level') }}%"
 ```
 
-### Low Tank Alert (Canada)
-```yaml
-automation:
-  - alias: "Propane Tank Low"
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.tank_number_1_level
-        below: 20
-    action:
-      - service: notify.mobile_app
-        data:
-          message: "Propane tank is at {{ states('sensor.tank_number_1_level') }}%"
-```
+No delivery in a year:
 
-### Delivery Reminder
 ```yaml
 automation:
-  - alias: "Propane Delivery Overdue"
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.superior_plus_propane_123_main_street_days_since_delivery
-        # For CA, use: sensor.tank_number_1_days_since_delivery
+  - alias: "Propane delivery overdue"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.123_main_street_days_since_delivery
         above: 365
-    action:
-      - service: persistent_notification.create
+    actions:
+      - action: persistent_notification.create
         data:
-          message: "It's been over a year since your last propane delivery."
+          message: "No propane delivery in over a year."
 ```
+
+## Upgrading from 1.x
+
+Entity IDs and history carry over. After updating:
+
+- Settings moved from the setup form to **Configure**. Your values are moved over on first start.
+- Adaptive polling is on. Turn it off under Configure for a fixed interval.
+- Data quality's state is now `good`, `invalid_tank_size`, `invalid_level` or `inconsistent_values`. Automations comparing it with `Good` need the new value. Its `anomaly_reason` and `refill_reason` attributes are gone.
+- Reading date and Last delivery are date sensors instead of text.
+- Canadian accounts: Total and Smoothed consumption are now in m³ of gas instead of litres of liquid. The litre sensors stay as `..._litres` entities with their history, and the m³ sensors take over the original entity IDs with the same running total. In the Energy Dashboard, use **Average price per m³** for the cost. Average price is now called Average price per litre.
+- Smoothed consumption now trails the real total so it never moves backwards. On first start it drops once by up to one 1% step.
+- US accounts: tank devices are named after the address, and the Average price sensor, which never had a value on US accounts, is removed.
 
 ## Troubleshooting
 
-### Authentication Issues
+**Setup says the email or password was rejected.** Sign in at your portal ([US](https://mysuperioraccountlogin.com/), [Canada](https://mysuperior.superiorpropane.com/)) with the same details, and check you chose the right country. If the password changes later, Home Assistant asks for the new one under **Settings > Devices & services**.
 
-- **US customers**: Verify your credentials at [mysuperioraccountlogin.com](https://mysuperioraccountlogin.com/)
-- **CA customers**: Verify your credentials at [mysuperior.superiorpropane.com](https://mysuperior.superiorpropane.com/)
-- Make sure you selected the correct region during setup
-- Check for account restrictions or two-factor authentication
+**Setup says the account has no tanks.** The integration only sees tanks the portal lists. Tanks without a delivery plan are hidden until you turn on **Include tanks without a delivery plan**.
 
-### No Tank Data
+**Sensors are unavailable.** The integration keeps the last good data for 4 hours when the portal cannot be reached, retrying every 5 minutes (every hour during portal maintenance), then marks the sensors unavailable until it gets through. The log under **Settings > System > Logs** says why.
 
-- Confirm your tanks appear when you log into the mySuperior portal directly
-- Verify you have active propane service
-- Check that tank monitoring is enabled on your account
+**A tank you no longer have still shows.** Open its device and delete it.
 
-### Missing Sensors
+**Reporting a problem.** Attach the diagnostics file: **Settings > Devices & services > Superior Plus Propane**, three-dot menu, **Download diagnostics**. Your email, password, addresses, customer numbers and serial numbers are removed from it, and it works even when setup is failing.
 
-- Check Home Assistant logs: Settings, then System, then Logs
-- If the integration loaded without errors but shows no sensors, try removing and re-adding it
-- CA accounts may need a longer update interval (the default 7200s is recommended)
+## Privacy
 
-### Update Issues
+Your email and password are stored in Home Assistant's configuration and sent only to the portal you chose. Nothing is sent anywhere else.
 
-- Check your internet connection
-- Verify the mySuperior portal is accessible in your browser
-- The integration backs off automatically on connection errors and retries at a shorter interval
-- If the portal is under maintenance, the integration returns cached data for up to 4 hours
-
-## Technical Details
-
-### Architecture
-
-- Fully async — runs on Home Assistant's event loop with `aiohttp` for HTTP
-- Region-specific API clients handle authentication and HTML parsing for each portal
-- A shared `DataUpdateCoordinator` manages polling, consumption calculation, and threshold validation
-- Persistent storage via Home Assistant's `Store` for consumption totals across restarts
-
-### Privacy & Security
-
-- Credentials are stored using Home Assistant's config entry storage
-- No data is sent to third parties
-- All communication goes directly to the respective mySuperior portal servers
-
-## Contributing
-
-Contributions are welcome.
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Make your changes
-4. Run linting: `scripts/lint`
-5. Commit and push
-6. Open a Pull Request
-
-### Development Setup
+## Development
 
 ```bash
 git clone https://github.com/connorgallopo/Superior-Plus-Propane.git
 cd Superior-Plus-Propane
-pip install -r requirements.txt
+pip install -r requirements.txt   # Home Assistant and ruff
 scripts/lint
+
+pip install -r requirements_test.txt
+pytest
 ```
+
+Pull requests are welcome; CI runs ruff, the tests on the newest and the oldest supported Home Assistant, hassfest and the HACS checks.
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/connorgallopo/Superior-Plus-Propane/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/connorgallopo/Superior-Plus-Propane/discussions)
-- **US Account Issues**: [Contact Superior Plus Propane](https://www.superiorpluspropane.com/)
-- **CA Account Issues**: [Contact Superior Propane](https://www.superiorpropane.com/)
+- [Issues](https://github.com/connorgallopo/Superior-Plus-Propane/issues) for bugs and feature requests
+- [Discussions](https://github.com/connorgallopo/Superior-Plus-Propane/discussions) for questions
+- Account or billing questions go to [Superior Plus Propane](https://www.superiorpluspropane.com/) (US) or [Superior Propane](https://www.superiorpropane.com/) (Canada)
 
-## License
+## License and disclaimer
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT licensed; see [LICENSE](LICENSE).
 
-## Disclaimer
+This project is not affiliated with, endorsed by or supported by Superior Plus Propane or Superior Propane. Superior Plus Propane, Superior Propane and mySuperior are trademarks of Superior Plus LP.
 
-This integration is not affiliated with, endorsed by, or officially supported by Superior Plus Propane or Superior Propane. It is an independent project that interfaces with customer portal data. Use at your own risk.
-
-**Superior Plus Propane**, **Superior Propane**, and **mySuperior** are trademarks of Superior Plus LP.
-
----
-
-### Keywords for Discovery
-*propane, propane tank, propane monitoring, Superior Plus, Superior Plus Propane, Superior Propane, mySuperior, tank level, propane delivery, energy dashboard, home assistant, propane automation, tank monitoring, fuel monitoring, propane sensor, Canada propane, US propane*
+<sub>Keywords: propane, propane tank, tank level, propane monitoring, propane delivery, Superior Plus, Superior Plus Propane, Superior Propane, mySuperior, Energy Dashboard, Home Assistant, Marketplace, HACS, Canada, US</sub>

@@ -10,8 +10,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/connorgallopo/Superior-Plus-Propane/issues",
   "requirements": [
-    "beautifulsoup4>=4.11.0",
-    "python-slugify>=8.0.0"
+    "beautifulsoup4>=4.11.0"
   ],
   "version": "2.5.0"
 }

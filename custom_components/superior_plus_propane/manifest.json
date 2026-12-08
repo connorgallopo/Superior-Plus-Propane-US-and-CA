@@ -5,10 +5,10 @@
     "@connorgallopo"
   ],
   "config_flow": true,
-  "documentation": "https://github.com/connorgallopo/Superior-Plus-Propane",
+  "documentation": "https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/connorgallopo/Superior-Plus-Propane/issues",
+  "issue_tracker": "https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/issues",
   "requirements": [
     "beautifulsoup4>=4.11.0"
   ],

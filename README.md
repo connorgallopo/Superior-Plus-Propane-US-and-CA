@@ -1,8 +1,8 @@
 # Superior Plus Propane (US) and Superior Propane (Canada) for Home Assistant
 
 [![Home Assistant Marketplace](https://img.shields.io/badge/Marketplace-custom_repository-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
-[![GitHub Release](https://img.shields.io/github/release/connorgallopo/Superior-Plus-Propane.svg)](https://github.com/connorgallopo/Superior-Plus-Propane/releases)
-[![Tests](https://github.com/connorgallopo/Superior-Plus-Propane/actions/workflows/tests.yml/badge.svg)](https://github.com/connorgallopo/Superior-Plus-Propane/actions/workflows/tests.yml)
+[![GitHub Release](https://img.shields.io/github/release/connorgallopo/Superior-Plus-Propane-US-and-CA.svg)](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/releases)
+[![Tests](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/actions/workflows/tests.yml/badge.svg)](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/actions/workflows/tests.yml)
 
 Shows your propane tank's level, volume, deliveries and price in Home Assistant, and tracks how much you use so propane can appear in the Energy Dashboard. It reads the same data you see when you sign in to the mySuperior customer portal.
 
@@ -20,27 +20,27 @@ The two companies run separate portals with separate logins. Pick the one you us
 
 ## Install
 
-[![Open this repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=connorgallopo&repository=Superior-Plus-Propane&category=integration)
+[![Open this repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=connorgallopo&repository=Superior-Plus-Propane-US-and-CA&category=integration)
 
 The button opens this repository in the Marketplace, or in HACS on older versions. To add it by hand:
 
 ### Home Assistant 2026.11 and newer: Marketplace
 
 1. Go to **Settings > Marketplace** and select **Add from link** in the upper-right corner.
-2. Enter `connorgallopo/Superior-Plus-Propane` and select **Add**. The first time you add a repository from a link, Home Assistant asks you to connect a GitHub account.
+2. Enter `connorgallopo/Superior-Plus-Propane-US-and-CA` and select **Add**. The first time you add a repository from a link, Home Assistant asks you to connect a GitHub account.
 3. Open **Superior Plus Propane (US & Canada)** and select **Install**. No restart is needed; go on to [Set up](#set-up).
 
 Updates show up like any other Home Assistant update and need a restart, which Home Assistant offers to do for you.
 
 ### Home Assistant 2025.8 to 2026.10: HACS
 
-1. In HACS, open the three-dot menu, choose **Custom repositories**, and add `https://github.com/connorgallopo/Superior-Plus-Propane` as an **Integration**.
+1. In HACS, open the three-dot menu, choose **Custom repositories**, and add `https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA` as an **Integration**.
 2. Download **Superior Plus Propane (US & Canada)**.
 3. Restart Home Assistant.
 
 ### Manually
 
-1. Download the latest [release](https://github.com/connorgallopo/Superior-Plus-Propane/releases).
+1. Download the latest [release](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/releases).
 2. Copy `custom_components/superior_plus_propane` into the `custom_components` folder of your Home Assistant configuration.
 3. Restart Home Assistant.
 
@@ -176,8 +176,8 @@ Your email and password are stored in Home Assistant's configuration and sent on
 ## Development
 
 ```bash
-git clone https://github.com/connorgallopo/Superior-Plus-Propane.git
-cd Superior-Plus-Propane
+git clone https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA.git
+cd Superior-Plus-Propane-US-and-CA
 pip install -r requirements.txt   # Home Assistant and ruff
 scripts/lint
 
@@ -189,8 +189,8 @@ Pull requests are welcome; CI runs ruff, the tests on the newest and the oldest 
 
 ## Support
 
-- [Issues](https://github.com/connorgallopo/Superior-Plus-Propane/issues) for bugs and feature requests
-- [Discussions](https://github.com/connorgallopo/Superior-Plus-Propane/discussions) for questions
+- [Issues](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/issues) for bugs and feature requests
+- [Discussions](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/discussions) for questions
 - Account or billing questions go to [Superior Plus Propane](https://www.superiorpluspropane.com/) (US) or [Superior Propane](https://www.superiorpropane.com/) (Canada)
 
 ## License and disclaimer

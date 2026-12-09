@@ -1,4 +1,4 @@
 # The test harness pins the Home Assistant release it was built for.
 pytest-homeassistant-custom-component==0.13.375
 beautifulsoup4>=4.11.0
-python-slugify>=8.0.0
+python-slugify>=9.2.0

@@ -1,10 +1,16 @@
 {
   "domain": "superior_plus_propane",
   "name": "Superior Plus Propane (US & Canada)",
+  "categories": [
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@connorgallopo"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA",
   "integration_type": "hub",
   "iot_class": "cloud_polling",

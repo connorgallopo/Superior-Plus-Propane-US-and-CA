@@ -18,6 +18,7 @@ The two companies run separate portals with separate logins. Pick the one you us
 - Home Assistant 2025.8 or newer
 - A mySuperior portal account (the email and password you sign in with), with at least one tank on it
 
+<!-- ha-marketplace:exclude-start -->
 ## Install
 
 [![Open this repository in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=connorgallopo&repository=Superior-Plus-Propane-US-and-CA&category=integration)
@@ -43,6 +44,8 @@ Updates show up like any other Home Assistant update and need a restart, which H
 1. Download the latest [release](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA/releases).
 2. Copy `custom_components/superior_plus_propane` into the `custom_components` folder of your Home Assistant configuration.
 3. Restart Home Assistant.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Set up
 

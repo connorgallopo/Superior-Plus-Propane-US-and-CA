@@ -253,6 +253,11 @@ class TankSensor(SuperiorPlusPropaneEntity, SensorEntity):
             )
 
     @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Keep the entity when its ID is renamed; the clock is not keyed on it."""
+        super().async_entity_id_changed(old_entity_id)
+
+    @callback
     def _clock_tick(self, _now: datetime) -> None:
         self.async_write_ha_state()
 

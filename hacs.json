@@ -1,5 +1,6 @@
 {
     "name": "Superior Plus Propane (US & Canada)",
     "homeassistant": "2025.8.0",
+    "country": ["US", "CA"],
     "hacs": "1.34.0"
 }

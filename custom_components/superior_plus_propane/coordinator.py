@@ -35,6 +35,12 @@ from .const import (
 )
 from .data import PropaneData, TankStatus
 
+try:
+    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
+except ImportError:
+    # Added in Home Assistant 2026.12; it logs the outage at info, not error.
+    UpdateFailedUnreachable = UpdateFailed
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -152,7 +158,7 @@ class SuperiorPlusPropaneDataUpdateCoordinator(DataUpdateCoordinator[PropaneData
                 "Poll failed, keeping data from %s: %s", self._last_success, exc
             )
             return self.data
-        raise UpdateFailed(
+        raise UpdateFailedUnreachable(
             translation_domain=DOMAIN,
             translation_key="maintenance" if maintenance else "cannot_connect",
             translation_placeholders={"error": str(exc)},

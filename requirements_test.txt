@@ -1,4 +1,5 @@
-# The test harness pins the Home Assistant release it was built for.
-pytest-homeassistant-custom-component==0.13.375
+# Each pytest-homeassistant release pins the Home Assistant release of the
+# same version, so the two move together.
+pytest-homeassistant==2026.12.2
 beautifulsoup4>=4.11.0
 python-slugify>=8.0.0

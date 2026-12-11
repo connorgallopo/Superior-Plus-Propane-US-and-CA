@@ -15,6 +15,10 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
-    ignore:
-      # Dependabot should not update Home Assistant as that should match the homeassistant key in hacs.json
-      - dependency-name: "homeassistant"
+    groups:
+      # pytest-homeassistant pins the Home Assistant release of the same
+      # version, so one without the other cannot install.
+      home-assistant:
+        patterns:
+          - "homeassistant"
+          - "pytest-homeassistant"

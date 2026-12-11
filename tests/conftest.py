@@ -11,7 +11,12 @@ import pytest
 from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:
+    # The Home Assistant 2025.8 job predates pytest-homeassistant.
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.superior_plus_propane.const import DOMAIN
 from custom_components.superior_plus_propane.data import OrderHistory, Tank
@@ -29,7 +34,7 @@ CA_CUSTOMER = "C-9"
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Load the integration from custom_components."""
+    """Load custom_components; pytest-homeassistant does this by itself."""
 
 
 class FakeClient:

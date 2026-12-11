@@ -62,3 +62,12 @@ class DataQuality(StrEnum):
     INVALID_TANK_SIZE = "invalid_tank_size"
     INVALID_LEVEL = "invalid_level"
     INCONSISTENT_VALUES = "inconsistent_values"
+
+
+class DeliveryStatus(StrEnum):
+    """Where the tank's next delivery stands."""
+
+    NO_ORDER = "no_order"
+    SCHEDULING = "scheduling"
+    SCHEDULED = "scheduled"
+    DELIVERED = "delivered"

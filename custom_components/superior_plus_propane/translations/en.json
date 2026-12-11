@@ -116,6 +116,21 @@
       "days_since_delivery": {
         "name": "Days since delivery"
       },
+      "delivery_status": {
+        "name": "Delivery status",
+        "state": {
+          "no_order": "No order",
+          "scheduling": "Scheduling delivery",
+          "scheduled": "Delivery scheduled",
+          "delivered": "Delivered"
+        }
+      },
+      "scheduled_delivery": {
+        "name": "Scheduled delivery"
+      },
+      "fill_forecast": {
+        "name": "Fill forecast"
+      },
       "total_consumption": {
         "name": "Total consumption"
       },

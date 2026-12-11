@@ -19,7 +19,7 @@ from .api import (
     browser_headers,
     parse_number,
 )
-from .const import LOGGER
+from .const import LOGGER, DeliveryStatus
 from .data import OrderHistory, Tank
 
 if TYPE_CHECKING:
@@ -261,6 +261,9 @@ def _parse_tank(raw: object) -> Tank | None:
         LOGGER.debug("Skipping a tank without adds_tank_id")
         return None
     address = _text(raw, "adds_location")
+    # readTanks carries no order status we know of; a delivery date is the
+    # only sign of a scheduled order.
+    scheduled = _portal_date(_text(raw, "adds_delivery_date"))
     return Tank(
         tank_id=tank_id,
         name=_text(raw, "tank_name") or address or f"Tank {tank_id}",
@@ -273,4 +276,7 @@ def _parse_tank(raw: object) -> Tank | None:
         reading=_portal_time(_text(raw, "adds_last_reading")),
         last_delivery=_portal_date(_text(raw, "adds_last_fill")),
         on_delivery_plan=str(raw.get("isOnDeliveryPlan")) == "1",
+        delivery=DeliveryStatus.SCHEDULED if scheduled else DeliveryStatus.NO_ORDER,
+        scheduled_delivery=scheduled,
+        fill_forecast=_portal_date(_text(raw, "adds_next_fill")),
     )

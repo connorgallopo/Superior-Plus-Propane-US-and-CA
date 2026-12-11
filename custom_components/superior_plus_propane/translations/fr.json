@@ -116,6 +116,21 @@
       "days_since_delivery": {
         "name": "Jours depuis la livraison"
       },
+      "delivery_status": {
+        "name": "État de la livraison",
+        "state": {
+          "no_order": "Aucune commande",
+          "scheduling": "Planification de la livraison",
+          "scheduled": "Livraison planifiée",
+          "delivered": "Livrée"
+        }
+      },
+      "scheduled_delivery": {
+        "name": "Livraison planifiée"
+      },
+      "fill_forecast": {
+        "name": "Remplissage prévu"
+      },
       "total_consumption": {
         "name": "Consommation totale"
       },

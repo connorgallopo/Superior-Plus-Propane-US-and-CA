@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from custom_components.superior_plus_propane import api, api_ca, api_us
+from custom_components.superior_plus_propane.const import DeliveryStatus
 from custom_components.superior_plus_propane.region import (
     CA_REGION_CONFIG,
     US_REGION_CONFIG,
@@ -52,6 +53,8 @@ CA_ROWS = [
         "adds_fill": "400",
         "adds_last_reading": "2026-12-07 04:12:00",
         "adds_last_fill": None,
+        "adds_delivery_date": "2026-12-15 00:00:00",
+        "adds_next_fill": "2027-01-20 00:00:00",
         "isOnDeliveryPlan": "1",
     },
     {"adds_tank_id": None},
@@ -319,6 +322,73 @@ def test_us_tank_id_from_address(cell: str, tank_id: str) -> None:
     assert tank.tank_id == tank_id
 
 
+def tracker(steps: str, message: str) -> str:
+    """Return the order tracker row the US portal puts after a tank's row."""
+    return f"""
+<div class="row tank-row"><div class="col-xs-12"><div class="dst">
+  <div class="dst-track">{steps}<div class="dst-message">{message}</div></div>
+</div></div></div>"""
+
+
+def step(label: str, state: str) -> str:
+    return (
+        f'<div class="dst-step is-{state}">'
+        f'<span class="dst-badge"><span class="dst-badge-num">1</span></span>'
+        f'<span class="dst-label" title="{label}">{label}</span></div>'
+    )
+
+
+@pytest.mark.parametrize(
+    ("after", "delivery", "scheduled"),
+    [
+        (
+            tracker(
+                step("No Order Yet", "active")
+                + step("Scheduling Delivery", "upcoming")
+                + step("Delivery Scheduled", "upcoming"),
+                "We're monitoring your usage and will automatically schedule"
+                " your delivery.",
+            ),
+            DeliveryStatus.NO_ORDER,
+            None,
+        ),
+        (
+            tracker(
+                step("No Order Yet", "complete")
+                + step("Scheduling Delivery", "complete")
+                + step("Delivery Scheduled", "active")
+                + step("Delivered", "upcoming"),
+                "Delivery planned to arrive on 12/18/2026.",
+            ),
+            DeliveryStatus.SCHEDULED,
+            date(2026, 12, 18),
+        ),
+        # Earlier steps that keep is-active do not hide the current one.
+        (
+            tracker(
+                step("No Order Yet", "active") + step("Scheduling Delivery", "active"),
+                "",
+            ),
+            DeliveryStatus.SCHEDULING,
+            None,
+        ),
+        (tracker(step("Delivery Delayed", "active"), "Call us."), None, None),
+        # The next tank's row, when this tank has no tracker
+        (US_ROW, None, None),
+        ("", None, None),
+    ],
+)
+def test_us_delivery_tracker(
+    after: str, delivery: DeliveryStatus | None, scheduled: date | None
+) -> None:
+    row = BeautifulSoup(
+        f'<div class="select-row">{US_ROW}{after}</div>', "html.parser"
+    ).select_one("div.tank-row")
+    tank = api_us.SuperiorPropaneUSApiClient._parse_tank_row(row)  # type: ignore[arg-type]
+    assert tank is not None
+    assert (tank.delivery, tank.scheduled_delivery) == (delivery, scheduled)
+
+
 async def test_us_wrong_password(serve, sessions, monkeypatch) -> None:
     _, client = await us_client(serve, sessions, monkeypatch, password="wrong")
     with pytest.raises(api.SuperiorPlusPropaneApiClientAuthenticationError):
@@ -365,6 +435,16 @@ async def test_ca_reads_tanks_with_missing_fields(serve, sessions, monkeypatch) 
     assert bare.name == "Tank 4412"
     assert (bare.level, bare.volume, bare.on_delivery_plan) == (None, None, False)
     assert bare.last_delivery == date(2026, 1, 2)
+    assert (cottage.delivery, cottage.scheduled_delivery, cottage.fill_forecast) == (
+        DeliveryStatus.SCHEDULED,
+        date(2026, 12, 15),
+        date(2027, 1, 20),
+    )
+    assert (bare.delivery, bare.scheduled_delivery, bare.fill_forecast) == (
+        DeliveryStatus.NO_ORDER,
+        None,
+        None,
+    )
 
 
 async def test_ca_order_history(serve, sessions, monkeypatch) -> None:

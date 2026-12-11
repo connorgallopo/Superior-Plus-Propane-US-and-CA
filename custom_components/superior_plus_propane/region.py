@@ -48,6 +48,8 @@ class RegionConfig:
     price_source: Literal["tank", "orders"]
     # The CA portal reports when a reading was taken; the US portal only the day.
     reading_has_time: bool
+    # The CA portal forecasts the next fill; the US portal does not.
+    fill_forecast: bool
 
 
 US_REGION_CONFIG = RegionConfig(
@@ -74,6 +76,7 @@ US_REGION_CONFIG = RegionConfig(
     auth_settle_delay=0,
     price_source="tank",
     reading_has_time=False,
+    fill_forecast=False,
 )
 
 CA_REGION_CONFIG = RegionConfig(
@@ -100,6 +103,7 @@ CA_REGION_CONFIG = RegionConfig(
     auth_settle_delay=8,
     price_source="orders",
     reading_has_time=True,
+    fill_forecast=True,
 )
 
 REGION_CONFIGS: dict[str, RegionConfig] = {

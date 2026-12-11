@@ -17,7 +17,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_INCLUDE_UNMONITORED, DataQuality
+from .const import CONF_INCLUDE_UNMONITORED, DataQuality, DeliveryStatus
 from .entity import SuperiorPlusPropaneEntity
 
 if TYPE_CHECKING:
@@ -105,6 +105,19 @@ def _tank_sensors(rc: RegionConfig) -> list[PropaneSensorDescription]:
             value_fn=lambda _, tank: _days_since(tank.last_delivery),
         ),
         PropaneSensorDescription(
+            key="delivery_status",
+            translation_key="delivery_status",
+            device_class=SensorDeviceClass.ENUM,
+            options=[status.value for status in DeliveryStatus],
+            value_fn=lambda _, tank: tank.delivery,
+        ),
+        PropaneSensorDescription(
+            key="scheduled_delivery",
+            translation_key="scheduled_delivery",
+            device_class=SensorDeviceClass.DATE,
+            value_fn=lambda _, tank: tank.scheduled_delivery,
+        ),
+        PropaneSensorDescription(
             key="consumption_total",
             translation_key="total_consumption",
             native_unit_of_measurement=rc.energy_unit,
@@ -150,6 +163,15 @@ def _tank_sensors(rc: RegionConfig) -> list[PropaneSensorDescription]:
             ),
         ),
     ]
+    if rc.fill_forecast:
+        sensors.append(
+            PropaneSensorDescription(
+                key="fill_forecast",
+                translation_key="fill_forecast",
+                device_class=SensorDeviceClass.DATE,
+                value_fn=lambda _, tank: tank.fill_forecast,
+            )
+        )
     if rc.price_source == "tank":
         sensors.append(
             PropaneSensorDescription(

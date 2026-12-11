@@ -19,6 +19,21 @@
       "days_since_delivery": {
         "default": "mdi:calendar-today"
       },
+      "delivery_status": {
+        "default": "mdi:truck-outline",
+        "state": {
+          "no_order": "mdi:truck-outline",
+          "scheduling": "mdi:progress-clock",
+          "scheduled": "mdi:truck-fast",
+          "delivered": "mdi:truck-check"
+        }
+      },
+      "scheduled_delivery": {
+        "default": "mdi:calendar-check"
+      },
+      "fill_forecast": {
+        "default": "mdi:calendar-arrow-right"
+      },
       "total_consumption": {
         "default": "mdi:fire"
       },

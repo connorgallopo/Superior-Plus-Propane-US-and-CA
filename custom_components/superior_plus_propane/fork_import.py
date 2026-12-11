@@ -36,6 +36,8 @@ _TANK_KEYS = {
     "last_reading": "reading_date",
     "last_delivery": "last_delivery",
     "days_since_delivery": "days_since_delivery",
+    "delivery_date": "scheduled_delivery",
+    "next_fill": "fill_forecast",
     "consumption_total": "consumption_total",
     "consumption_rate": "consumption_rate",
     "data_quality": "data_quality",

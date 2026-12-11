@@ -56,7 +56,7 @@ Every tank on the account appears as a device. Tanks added to the account later 
 
 ### Moving from the superior_propane integration
 
-If your Canadian account is set up with the `superior_propane` custom integration, you can move it over without losing history. Install this integration and start setup as above. Home Assistant offers **Import an account** before asking for your country; choose it and pick the account. Settings, consumption totals and entity IDs carry over, so long-term statistics and Energy Dashboard settings keep working. The old entry is removed; uninstall the other integration from the Marketplace (or HACS) afterwards.
+If your Canadian account is set up with the `superior_propane` custom integration, you can move it over without losing history. Install this integration and start setup as above. Home Assistant offers **Import an account** before asking for your country; choose it and pick the account. Settings, consumption totals and entity IDs carry over, so long-term statistics and Energy Dashboard settings keep working. The old entry is removed; uninstall the other integration from the Marketplace (or HACS) afterwards. Two of its entities have no counterpart here and are not carried over: its Delivery scheduled binary sensor (use Delivery status instead) and its liquid Total consumption.
 
 ## Sensors
 
@@ -70,6 +70,9 @@ Each tank gets these sensors:
 | Reading date | date | date and time | When the tank's monitor last reported |
 | Last delivery | date | date | Most recent delivery |
 | Days since delivery | days | days | Days since that delivery |
+| Delivery status | | | Where the next delivery stands: No order, Scheduling delivery, Delivery scheduled or Delivered. The Canadian portal only shows whether a delivery is scheduled |
+| Scheduled delivery | date | date | When the scheduled delivery should arrive; unknown while none is scheduled |
+| Fill forecast | | date | When Superior expects the tank to need filling |
 | Total consumption | ft³ | m³ | Propane used since the integration was set up, as gas volume, for the Energy Dashboard |
 | Smoothed consumption | ft³ | m³ | The same total, spread evenly over time instead of rising in steps |
 | Consumption rate | ft³/h | L/h | Average use per hour over the most recent drop |
@@ -143,6 +146,21 @@ automation:
       - action: persistent_notification.create
         data:
           message: "No propane delivery in over a year."
+```
+
+Delivery scheduled:
+
+```yaml
+automation:
+  - alias: "Propane delivery scheduled"
+    triggers:
+      - trigger: state
+        entity_id: sensor.123_main_street_delivery_status
+        to: "scheduled"
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          message: "Propane delivery scheduled for {{ states('sensor.123_main_street_scheduled_delivery') }}"
 ```
 
 ## Upgrading from 1.x

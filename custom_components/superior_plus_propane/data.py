@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
     from .api import SuperiorPropaneApiBase
-    from .const import DataQuality
+    from .const import DataQuality, DeliveryStatus
     from .coordinator import SuperiorPlusPropaneDataUpdateCoordinator
     from .region import RegionConfig
 
@@ -44,6 +44,10 @@ class Tank:
     last_delivery: date | None
     price_per_unit: float | None = None
     on_delivery_plan: bool = True
+    delivery: DeliveryStatus | None = None
+    scheduled_delivery: date | None = None
+    # Superior's estimate of when the tank needs filling, CA only
+    fill_forecast: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

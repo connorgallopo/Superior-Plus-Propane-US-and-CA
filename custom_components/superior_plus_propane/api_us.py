@@ -18,7 +18,7 @@ from .api import (
     browser_headers,
     parse_number,
 )
-from .const import LOGGER
+from .const import LOGGER, DeliveryStatus
 from .data import Tank
 
 if TYPE_CHECKING:
@@ -37,6 +37,13 @@ _TANK_URL = f"{_ORIGIN}/Tank"
 _GALLONS_RE = re.compile(r"Approximately (\d+) gallons in tank")
 _SIZE_RE = re.compile(r"(\d+)\s*gal\.")
 _PRICE_RE = re.compile(r"\$(\d+\.\d+)")
+_DATE_RE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
+_DELIVERY_STEPS = {
+    "no order yet": DeliveryStatus.NO_ORDER,
+    "scheduling delivery": DeliveryStatus.SCHEDULING,
+    "delivery scheduled": DeliveryStatus.SCHEDULED,
+    "delivered": DeliveryStatus.DELIVERED,
+}
 
 
 class SuperiorPropaneUSApiClient(SuperiorPropaneApiBase):
@@ -147,6 +154,7 @@ class SuperiorPropaneUSApiClient(SuperiorPropaneApiBase):
         size_cell = row.select_one(".col-md-3")
         size = _SIZE_RE.search(size_cell.get_text()) if size_cell else None
         bar = row.select_one("div.progress-bar")
+        delivery, scheduled = _delivery(row.find_next_sibling("div"))
 
         return Tank(
             tank_id=slugify(address.lower().replace(" ", "_")),
@@ -158,6 +166,8 @@ class SuperiorPropaneUSApiClient(SuperiorPropaneApiBase):
             reading=_labelled_date(row, "Reading Date:"),
             last_delivery=_labelled_date(row, "Last Delivery:"),
             price_per_unit=_number_in_row(row, _PRICE_RE),
+            delivery=delivery,
+            scheduled_delivery=scheduled,
         )
 
 
@@ -173,12 +183,35 @@ def _labelled_date(row: Tag, label: str) -> date | None:
     text = row.find(string=re.compile(label))
     if not text or not text.parent:
         return None
-    match = re.search(
-        rf"{label}\s*(\d{{1,2}}/\d{{1,2}}/\d{{4}})", text.parent.get_text()
-    )
-    if not match:
-        return None
+    match = re.search(rf"{label}\s*({_DATE_RE.pattern})", text.parent.get_text())
+    return _us_date(match.group(1)) if match else None
+
+
+def _us_date(text: str) -> date | None:
     try:
-        return datetime.strptime(match.group(1), "%m/%d/%Y").date()  # noqa: DTZ007
+        return datetime.strptime(text, "%m/%d/%Y").date()  # noqa: DTZ007
     except ValueError:
         return None
+
+
+def _delivery(row: Tag | None) -> tuple[DeliveryStatus | None, date | None]:
+    """
+    Read the order tracker in the row that follows a tank's row.
+
+    The tracker marks the current step is-active; the latest active step is
+    taken in case earlier ones keep the class.
+    """
+    track = row.select_one("div.dst-track") if row else None
+    if track is None:
+        return None, None
+    labels = track.select("div.dst-step.is-active span.dst-label")
+    label = labels[-1].get_text(strip=True) if labels else ""
+    status = _DELIVERY_STEPS.get(label.casefold())
+    if status is None:
+        LOGGER.debug("Unknown delivery step %r", label)
+        return None, None
+    if status is not DeliveryStatus.SCHEDULED:
+        return status, None
+    message = track.select_one("div.dst-message")
+    match = _DATE_RE.search(message.get_text()) if message else None
+    return status, _us_date(match.group()) if match else None

@@ -102,7 +102,14 @@ async def test_import_carries_everything_over(
             suggested_object_id=f"cottage_{key}",
             config_entry=source,
         ).entity_id
-        for key in ("level", "consumption_total", "last_reading", "average_price_m3")
+        for key in (
+            "level",
+            "consumption_total",
+            "last_reading",
+            "average_price_m3",
+            "delivery_date",
+            "next_fill",
+        )
     }
     entities.async_update_entity(old["level"], name="Propane left")
     key, data = other_storage(version)
@@ -123,6 +130,8 @@ async def test_import_carries_everything_over(
         ("consumption_total", "consumption_total"),
         ("last_reading", "reading_date"),
         ("average_price_m3", "average_price_m3"),
+        ("delivery_date", "scheduled_delivery"),
+        ("next_fill", "fill_forecast"),
     ):
         assert (
             entities.async_get_entity_id("sensor", DOMAIN, f"{OUR_PREFIX}_{our_key}")

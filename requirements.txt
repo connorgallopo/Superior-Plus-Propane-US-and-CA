@@ -3,4 +3,4 @@ homeassistant==2026.12.2
 pip>=21.3.1
 ruff==0.17.7
 beautifulsoup4>=4.11.0
-python-slugify>=8.0.0
+python-slugify>=9.2.1
